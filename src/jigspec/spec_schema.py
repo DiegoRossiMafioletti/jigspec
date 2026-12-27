@@ -16,17 +16,22 @@ TOPIC_RE = re.compile(r"^[a-z][a-z0-9_.-]*$")
 ROUTE_PATH_RE = re.compile(r"^/[a-zA-Z0-9_/{}-]*$")
 PATH_PARAM_RE = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 ENUM_VALUE_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+ROLE_NAME_RE = re.compile(r"^[a-zA-Z0-9_.:-]+$")
 FK_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 IMPORT_PREFIX_RE = re.compile(r"^([a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*)?$")
 
 ScalarFieldType = Literal["uuid", "str", "int", "float", "decimal", "bool", "datetime", "enum"]
-FieldType = Literal["uuid", "str", "int", "float", "decimal", "bool", "datetime", "enum", "list"]
+FieldType = Literal[
+    "uuid", "str", "int", "float", "decimal", "bool", "datetime", "enum", "list", "dict", "ref"
+]
+OnDeleteAction = Literal["CASCADE", "SET NULL", "RESTRICT"]
 EffectName = Literal["db.tx", "db.read", "evt.publish"]
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "CALL"]
 TargetName = Literal["fullstack-react", "python-ssr", "python-domain", "python-sdk"]
-AuthLevel = Literal["none", "authenticated", "admin"]
+AuthLevel = Literal["none", "optional", "authenticated", "admin"]
 ActorField = Literal["subject_id", "tenant_id", "role"]
 ComparisonOp = Literal["gt", "gte", "lt", "lte", "neq"]
+ConditionalOp = Literal["required_if", "forbidden_if"]
 
 
 def _validate_relative_safe_path(value: str) -> str:
@@ -49,6 +54,9 @@ class FieldSpec(BaseModel):
     name: str
     type: FieldType
     items_type: ScalarFieldType | None = None
+    items_ref: str | None = None
+    value_type: ScalarFieldType | None = None
+    ref: str | None = None
     primary_key: bool = False
     generated: bool = False
     required: bool = True
@@ -56,6 +64,7 @@ class FieldSpec(BaseModel):
     index: bool = False
     unique: bool = False
     foreign_key: str | None = None
+    ondelete: OnDeleteAction | None = None
     precision: int | None = None
     scale: int | None = None
     min_length: int | None = None
@@ -72,6 +81,13 @@ class FieldSpec(BaseModel):
     def _check_name(cls, value: str) -> str:
         if not SNAKE_RE.match(value):
             raise ValueError(f"Field name must be snake_case: {value!r}")
+        return value
+
+    @field_validator("ref", "items_ref")
+    @classmethod
+    def _check_ref_name(cls, value: str | None) -> str | None:
+        if value is not None and not PASCAL_RE.match(value):
+            raise ValueError(f"Referenced entity name must be PascalCase: {value!r}")
         return value
 
     @field_validator("foreign_key")
@@ -91,16 +107,55 @@ class FieldSpec(BaseModel):
 
     @model_validator(mode="after")
     def _check_constraints(self) -> FieldSpec:
+        if self.ondelete is not None and self.foreign_key is None:
+            raise ValueError(f"Field {self.name!r} sets 'ondelete' without 'foreign_key'")
+
         if self.type == "list":
-            if self.items_type is None:
-                raise ValueError(f"List field {self.name!r} must specify 'items_type'")
+            if (self.items_type is None) == (self.items_ref is None):
+                raise ValueError(
+                    f"List field {self.name!r} must specify exactly one of "
+                    "'items_type' or 'items_ref'"
+                )
             if self.items_type == "enum" and not self.values:
                 raise ValueError(f"List-of-enum field {self.name!r} must specify 'values'")
+            if self.value_type is not None or self.ref is not None:
+                raise ValueError(f"List field {self.name!r} cannot specify 'value_type' or 'ref'")
             if self.primary_key:
                 raise ValueError(f"List field {self.name!r} cannot be a primary_key")
+        elif self.type == "dict":
+            if self.items_type is not None or self.items_ref is not None or self.ref is not None:
+                raise ValueError(
+                    f"Dict field {self.name!r} cannot specify 'items_type', 'items_ref', or 'ref'"
+                )
+            if self.value_type == "enum" and not self.values:
+                raise ValueError(f"Dict-of-enum field {self.name!r} must specify 'values'")
+            if self.primary_key:
+                raise ValueError(f"Dict field {self.name!r} cannot be a primary_key")
+        elif self.type == "ref":
+            if self.ref is None:
+                raise ValueError(f"Ref field {self.name!r} must specify 'ref'")
+            if (
+                self.items_type is not None
+                or self.items_ref is not None
+                or self.value_type is not None
+            ):
+                raise ValueError(
+                    f"Ref field {self.name!r} cannot specify 'items_type', "
+                    "'items_ref', or 'value_type'"
+                )
+            if self.primary_key:
+                raise ValueError(f"Ref field {self.name!r} cannot be a primary_key")
         else:
-            if self.items_type is not None:
-                raise ValueError(f"Only list fields may specify 'items_type' (got {self.name!r})")
+            if (
+                self.items_type is not None
+                or self.items_ref is not None
+                or self.value_type is not None
+                or self.ref is not None
+            ):
+                raise ValueError(
+                    f"Scalar field {self.name!r} cannot specify 'items_type', "
+                    "'items_ref', 'value_type', or 'ref'"
+                )
             if self.type == "enum":
                 if not self.values:
                     raise ValueError(f"Enum field {self.name!r} must define non-empty 'values'")
@@ -126,8 +181,8 @@ class FieldSpec(BaseModel):
             raise ValueError(f"precision/scale only valid for decimal field {self.name!r}")
 
         str_bounds = (self.min_length, self.max_length)
-        if any(b is not None for b in str_bounds) and self.type not in ("str", "list"):
-            raise ValueError(f"Length bounds only valid for str/list field {self.name!r}")
+        if any(b is not None for b in str_bounds) and self.type not in ("str", "list", "dict"):
+            raise ValueError(f"Length bounds only valid for str/list/dict field {self.name!r}")
 
         if self.primary_key and self.secret:
             raise ValueError(f"Primary key field {self.name!r} cannot be marked secret")
@@ -145,6 +200,7 @@ class EntitySpec(BaseModel):
     table: str = ""
     fields: list[FieldSpec] = Field(min_length=1)
     lookup_fields: list[str] = Field(default_factory=list[str])
+    filter_fields: list[str] = Field(default_factory=list[str])
     indexes: list[list[str]] = Field(default_factory=list[list[str]])
 
     @field_validator("name")
@@ -186,6 +242,11 @@ class EntitySpec(BaseModel):
                 raise ValueError(
                     f"lookup_field {lf!r} does not exist on entity {self.name!r}"
                 )
+        for ff in self.filter_fields:
+            if ff not in field_names:
+                raise ValueError(
+                    f"filter_field {ff!r} does not exist on entity {self.name!r}"
+                )
         for idx_cols in self.indexes:
             if len(idx_cols) < 2:
                 raise ValueError(
@@ -217,6 +278,9 @@ class RouteInputField(BaseModel):
     name: str
     type: FieldType
     items_type: ScalarFieldType | None = None
+    items_ref: str | None = None
+    value_type: ScalarFieldType | None = None
+    ref: str | None = None
     required: bool = True
     default: str | int | float | bool | None = None
     min_length: int | None = None
@@ -234,20 +298,36 @@ class RouteInputField(BaseModel):
             raise ValueError(f"Input field name must be snake_case: {value!r}")
         return value
 
+    @field_validator("ref", "items_ref")
+    @classmethod
+    def _check_ref_name(cls, value: str | None) -> str | None:
+        if value is not None and not PASCAL_RE.match(value):
+            raise ValueError(f"Referenced entity name must be PascalCase: {value!r}")
+        return value
+
     @model_validator(mode="after")
     def _check_types(self) -> RouteInputField:
         if self.type == "list":
-            if self.items_type is None:
-                raise ValueError(f"List input field {self.name!r} must specify 'items_type'")
+            if (self.items_type is None) == (self.items_ref is None):
+                raise ValueError(
+                    f"List input field {self.name!r} must specify exactly one of "
+                    "'items_type' or 'items_ref'"
+                )
             if self.items_type == "enum" and not self.values:
                 raise ValueError(f"List-of-enum input field {self.name!r} must specify 'values'")
+        elif self.type == "dict":
+            if self.value_type == "enum" and not self.values:
+                raise ValueError(f"Dict-of-enum input field {self.name!r} must specify 'values'")
+        elif self.type == "ref":
+            if self.ref is None:
+                raise ValueError(f"Ref input field {self.name!r} must specify 'ref'")
         elif self.type == "enum" and not self.values:
             raise ValueError(f"Enum input field {self.name!r} must define 'values'")
         return self
 
 
-class PreconditionSpec(BaseModel):
-    """Declarative cross-field input precondition compiled to Pydantic validator & Hypothesis."""
+class ComparisonPrecondition(BaseModel):
+    """Cross-field comparison precondition compiled to Pydantic validator & Hypothesis."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -262,6 +342,31 @@ class PreconditionSpec(BaseModel):
         if not SNAKE_RE.match(value):
             raise ValueError(f"Precondition field must be snake_case: {value!r}")
         return value
+
+
+class ConditionalPrecondition(BaseModel):
+    """Conditional presence precondition (`required_if` / `forbidden_if`)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: ConditionalOp
+    field: str
+    when_field: str
+    when_value: str | int | float | bool
+    message: str = ""
+
+    @field_validator("field", "when_field")
+    @classmethod
+    def _check_field_names(cls, value: str) -> str:
+        if not SNAKE_RE.match(value):
+            raise ValueError(f"Precondition field must be snake_case: {value!r}")
+        return value
+
+
+PreconditionSpec = Annotated[
+    ComparisonPrecondition | ConditionalPrecondition,
+    Field(discriminator="op"),
+]
 
 
 class RouteSpec(BaseModel):
@@ -280,7 +385,7 @@ class RouteSpec(BaseModel):
     query_params: list[RouteInputField] = Field(default_factory=list[RouteInputField])
     input: list[RouteInputField] = Field(default_factory=list[RouteInputField])
     preconditions: list[PreconditionSpec] = Field(default_factory=list[PreconditionSpec])
-    output: str
+    output: str | None = None
     output_many: bool = False
     paginated: bool = False
     effects: list[EffectName] = Field(default_factory=list[EffectName])
@@ -296,7 +401,7 @@ class RouteSpec(BaseModel):
     @classmethod
     def _check_roles(cls, roles: list[str]) -> list[str]:
         for role in roles:
-            if not ENUM_VALUE_RE.match(role):
+            if not ROLE_NAME_RE.match(role):
                 raise ValueError(f"Invalid role name: {role!r}")
         return roles
 
@@ -314,6 +419,17 @@ class RouteSpec(BaseModel):
         if self.method == "CALL" and not self.path:
             self.path = f"/{self.name}"
 
+        if self.output is None and "status_code" not in self.model_fields_set:
+            self.status_code = 204
+        if self.output is None and (self.output_many or self.paginated):
+            raise ValueError(
+                f"Route {self.name!r} with output=null cannot set output_many or paginated"
+            )
+
+        if self.roles and self.auth == "optional":
+            raise ValueError(
+                f"Route {self.name!r} cannot combine 'roles' with auth='optional'"
+            )
         if self.roles and self.auth == "none":
             self.auth = "authenticated"
 
@@ -329,12 +445,37 @@ class RouteSpec(BaseModel):
 
         in_names = {f.name for f in self.input}
         for pre in self.preconditions:
-            if pre.left not in in_names or pre.right not in in_names:
-                raise ValueError(
-                    f"Precondition ({pre.left} {pre.op} {pre.right}) on route {self.name!r} "
-                    f"must reference declared input fields"
-                )
+            if isinstance(pre, ComparisonPrecondition):
+                if pre.left not in in_names or pre.right not in in_names:
+                    raise ValueError(
+                        f"Precondition ({pre.left} {pre.op} {pre.right}) on route {self.name!r} "
+                        f"must reference declared input fields"
+                    )
+            else:
+                if pre.field not in in_names or pre.when_field not in in_names:
+                    raise ValueError(
+                        f"Precondition ({pre.op} {pre.field} when {pre.when_field}) on route "
+                        f"{self.name!r} must reference declared input fields"
+                    )
         return self
+
+    def effective_query_params(self) -> list[RouteInputField]:
+        """Return declared query params plus automatic `skip`/`limit` for paginated routes."""
+        params = list(self.query_params)
+        if not self.paginated:
+            return params
+        existing = {p.name for p in params}
+        if "skip" not in existing:
+            params.append(
+                RouteInputField(name="skip", type="int", required=False, default=0, ge=0)
+            )
+        if "limit" not in existing:
+            params.append(
+                RouteInputField(
+                    name="limit", type="int", required=False, default=20, ge=1, le=200
+                )
+            )
+        return params
 
     @field_validator("status_code")
     @classmethod
@@ -517,14 +658,35 @@ class ModuleSpec(BaseModel):
                 raise ValueError(f"Duplicate entity name: {entity.name!r}")
             entity_map[entity.name] = entity
 
+        for entity in self.entities:
+            for field in entity.fields:
+                ref_name = field.ref or field.items_ref
+                if ref_name is not None:
+                    if ref_name not in entity_map:
+                        raise ValueError(
+                            f"Field {entity.name}.{field.name} references unknown entity "
+                            f"{ref_name!r}"
+                        )
+                    if ref_name == entity.name:
+                        raise ValueError(
+                            f"Field {entity.name}.{field.name} cannot reference itself"
+                        )
+
         route_map: dict[str, RouteSpec] = {}
         for route in self.routes:
             if route.name in route_map:
                 raise ValueError(f"Duplicate route name: {route.name!r}")
-            if route.output not in entity_map:
+            if route.output is not None and route.output not in entity_map:
                 raise ValueError(
                     f"Route {route.name!r} references unknown output entity {route.output!r}"
                 )
+            for rf in (*route.path_params, *route.query_params, *route.input):
+                ref_name = rf.ref or rf.items_ref
+                if ref_name is not None and ref_name not in entity_map:
+                    raise ValueError(
+                        f"Route {route.name!r} field {rf.name!r} references unknown entity "
+                        f"{ref_name!r}"
+                    )
             route_map[route.name] = route
 
         seen_invariants: set[str] = set()
@@ -535,8 +697,10 @@ class ModuleSpec(BaseModel):
             if inv.route not in route_map:
                 raise ValueError(f"Invariant {inv.name!r} references unknown route {inv.route!r}")
             route = route_map[inv.route]
-            out_entity = entity_map[route.output]
-            out_fields = {f.name: f for f in out_entity.public_fields()}
+            out_entity = entity_map[route.output] if route.output is not None else None
+            out_fields = (
+                {f.name: f for f in out_entity.public_fields()} if out_entity is not None else {}
+            )
             in_fields = {f.name for f in route.input}
 
             check = inv.check
@@ -550,6 +714,11 @@ class ModuleSpec(BaseModel):
                     FieldMaxDecimalPlacesCheck,
                 ),
             ):
+                if out_entity is None:
+                    raise ValueError(
+                        f"Invariant {inv.name!r} cannot check output field on void route "
+                        f"{route.name!r}"
+                    )
                 if check.field not in out_fields:
                     raise ValueError(
                         f"Invariant {inv.name!r} references unknown or secret field "
@@ -558,6 +727,11 @@ class ModuleSpec(BaseModel):
             elif isinstance(
                 check, (FieldMatchesInputCheck, FieldGteInputCheck, FieldLteInputCheck)
             ):
+                if out_entity is None:
+                    raise ValueError(
+                        f"Invariant {inv.name!r} cannot check output field on void route "
+                        f"{route.name!r}"
+                    )
                 if check.field not in out_fields:
                     raise ValueError(
                         f"Invariant {inv.name!r} references unknown output field {check.field!r}"
@@ -568,17 +742,27 @@ class ModuleSpec(BaseModel):
                         f"{check.input_field!r} on route {route.name!r}"
                     )
             elif isinstance(check, FieldMatchesActorCheck):
+                if out_entity is None:
+                    raise ValueError(
+                        f"Invariant {inv.name!r} cannot check output field on void route "
+                        f"{route.name!r}"
+                    )
                 if check.field not in out_fields:
                     raise ValueError(
                         f"Invariant {inv.name!r} references unknown output field {check.field!r}"
                     )
-                if route.auth == "none":
+                if route.auth not in ("authenticated", "admin"):
                     raise ValueError(
-                        f"Invariant {inv.name!r} requires auth != 'none' on route {route.name!r}"
+                        f"Invariant {inv.name!r} requires auth='authenticated' or 'admin' "
+                        f"on route {route.name!r}"
                     )
             elif isinstance(check, IdempotentCheck):
                 pass
             elif isinstance(check, EffectPersistedCheck):
+                if out_entity is None:
+                    raise ValueError(
+                        f"Invariant {inv.name!r} requires a non-null output on route {route.name!r}"
+                    )
                 if check.entity not in entity_map:
                     raise ValueError(
                         f"Invariant {inv.name!r} references unknown entity {check.entity!r}"
@@ -598,7 +782,35 @@ class ModuleSpec(BaseModel):
                         f"{route.name!r}"
                     )
 
+        # Ensure entity references are acyclic
+        self.ordered_entities()
         return self
+
+    def ordered_entities(self) -> list[EntitySpec]:
+        """Return entities in topological order (referenced DTOs before dependents)."""
+        by_name = {e.name: e for e in self.entities}
+        visited: set[str] = set()
+        visiting: set[str] = set()
+        result: list[EntitySpec] = []
+
+        def _visit(name: str) -> None:
+            if name in visited:
+                return
+            if name in visiting:
+                raise ValueError(f"Circular entity reference detected involving {name!r}")
+            visiting.add(name)
+            ent = by_name[name]
+            for f in ent.fields:
+                dep = f.ref or f.items_ref
+                if dep is not None and dep in by_name:
+                    _visit(dep)
+            visiting.remove(name)
+            visited.add(name)
+            result.append(ent)
+
+        for entity in self.entities:
+            _visit(entity.name)
+        return result
 
     def persisted_entities(self) -> list[EntitySpec]:
         return [e for e in self.entities if e.persisted]

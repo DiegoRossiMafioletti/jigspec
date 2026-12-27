@@ -12,7 +12,7 @@ export type {{ entity.name }}{{ field.name | pascal }} = {{ field.values | map("
 
 export interface {{ entity.name }} {
 {% for field in entity.public_fields() %}
-  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field, entity.name) }}{{ "" if field.required else " | null" }};
+  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field, entity.name) }}{{ "" if (field.required or field.default is not none) else " | null" }};
 {% endfor %}
 }
 {% if entity.name in paginated_entities %}
@@ -26,23 +26,29 @@ export interface {{ entity.name }}Page {
 {% endif %}
 {% endfor %}
 {% for route in routes %}
+{% set eff_qps = route.effective_query_params() %}
 {% if route.input %}
 
 export interface {{ route.name | pascal }}Input {
 {% for field in route.input %}
-  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field) }}{{ "" if field.required else " | null" }};
+  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field) }}{{ "" if (field.required or field.default is not none) else " | null" }};
 {% endfor %}
 }
 {% endif %}
-{% if route.query_params %}
+{% if eff_qps %}
 
 export interface {{ route.name | pascal }}Query {
-{% for field in route.query_params %}
+{% for field in eff_qps %}
   {{ field.name }}?: {{ ts_type(field) }};
 {% endfor %}
 }
 {% endif %}
 {% endfor %}
+
+export interface RequestOptions {
+  headers?: Record<string, string>;
+  credentials?: RequestCredentials;
+}
 
 export class ApiError extends Error {
   public readonly status: number;
@@ -59,7 +65,10 @@ export class ApiError extends Error {
 const DEFAULT_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
 {% for route in routes %}
-{% if route.paginated %}
+{% set eff_qps = route.effective_query_params() %}
+{% if route.output is none %}
+{% set return_ts = "void" %}
+{% elif route.paginated %}
 {% set return_ts = route.output ~ "Page" %}
 {% elif route.output_many %}
 {% set return_ts = route.output ~ "[]" %}
@@ -74,16 +83,14 @@ export async function {{ route.name | camel }}(
 {% if route.input %}
   input: {{ route.name | pascal }}Input,
 {% endif %}
-{% if route.query_params %}
+{% if eff_qps %}
   query?: {{ route.name | pascal }}Query,
 {% endif %}
   baseUrl: string = DEFAULT_BASE_URL,
+  options?: RequestOptions,
 ): Promise<{{ return_ts }}> {
-{% set url_expr = route.path %}
-{% for pp in route.path_params %}
-{% set url_expr = url_expr.replace("{" ~ pp.name ~ "}", "${encodeURIComponent(String(" ~ pp.name ~ "))}") %}
-{% endfor %}
-{% if route.query_params %}
+{% set url_expr = ts_path_expr(route) %}
+{% if eff_qps %}
   const params = new URLSearchParams();
   if (query) {
     for (const [k, v] of Object.entries(query)) {
@@ -99,11 +106,13 @@ export async function {{ route.name | camel }}(
 {% endif %}
   const response = await fetch(url, {
     method: "{{ route.method }}",
+    credentials: options?.credentials,
     headers: {
       Accept: "application/json",
 {% if route.input %}
       "Content-Type": "application/json",
 {% endif %}
+      ...(options?.headers ?? {}),
     },
 {% if route.input %}
     body: JSON.stringify(input),
@@ -114,7 +123,11 @@ export async function {{ route.name | camel }}(
     const errorText = await response.text();
     throw new ApiError(response.status, errorText);
   }
+{% if route.output is none %}
+  return;
+{% else %}
 
   return (await response.json()) as {{ return_ts }};
+{% endif %}
 }
 {% endfor %}

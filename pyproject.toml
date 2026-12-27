@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jigspec"
-version = "0.3.0"
+version = "0.4.0"
 description = "Contract-driven meta-framework separating deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis."
 readme = "README.md"
 requires-python = ">=3.12"
@@ -95,6 +95,9 @@ src = [
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["jigspec", "generated", "handlers", "runtime"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

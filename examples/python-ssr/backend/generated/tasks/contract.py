@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: 181ae35e49bee76bab129bdb34ecfe6aafe61fa5263f760c39462c3e6fad6e21
+# jigspec-spec-sha256: 01507f85b88cac8412f74a43a5096d7d4c54549676c9e73b47e6b56d4c18fce8
 """Effect Protocols, domain errors, auth actor, and in-memory Fakes for `tasks`."""
 
 from __future__ import annotations
@@ -89,7 +89,10 @@ class FakeTasksEffects:
         self.committed: bool = False
         self.rolled_back: bool = False
 
-    def save_task(self, item: TaskSchema) -> TaskSchema:
+    def save_task(
+        self,
+        item: TaskSchema,
+    ) -> TaskSchema:
         for idx, existing in enumerate(self.saved_tasks):
             if existing.id == item.id:
                 self.saved_tasks[idx] = item
@@ -97,7 +100,10 @@ class FakeTasksEffects:
         self.saved_tasks.append(item)
         return item
 
-    def get_task(self, item_id: str) -> TaskSchema | None:
+    def get_task(
+        self,
+        item_id: str,
+    ) -> TaskSchema | None:
         for existing in self.saved_tasks:
             if existing.id == item_id:
                 return existing
@@ -106,7 +112,10 @@ class FakeTasksEffects:
     def list_tasks(self) -> list[TaskSchema]:
         return list(self.saved_tasks)
 
-    def delete_task(self, item_id: str) -> bool:
+    def delete_task(
+        self,
+        item_id: str,
+    ) -> bool:
         for idx, existing in enumerate(self.saved_tasks):
             if existing.id == item_id:
                 del self.saved_tasks[idx]

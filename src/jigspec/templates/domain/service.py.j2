@@ -17,25 +17,32 @@ from {{ gen_pkg }}.contract import (
 {% endfor %}
 )
 {% set schema_imports = [] %}
-{% for entity in entities %}
-{% if (entity.name ~ "Schema") not in schema_imports %}{% set _ = schema_imports.append(entity.name ~ "Schema") %}{% endif %}
-{% if entity.name in paginated_entities %}{% set _ = schema_imports.append(entity.name ~ "Page") %}{% endif %}
-{% endfor %}
 {% for route in routes %}
-{% if route.input %}{% set _ = schema_imports.append((route.name | pascal) ~ "Input") %}{% endif %}
+{% if route.input and ((route.name | pascal) ~ "Input") not in schema_imports %}
+{% set _ = schema_imports.append((route.name | pascal) ~ "Input") %}
+{% endif %}
+{% if route.output %}
+{% set out_cls = (route.output ~ "Page") if route.paginated else (route.output ~ "Schema") %}
+{% if out_cls not in schema_imports %}{% set _ = schema_imports.append(out_cls) %}{% endif %}
+{% endif %}
 {% endfor %}
+{% if schema_imports %}
 from {{ gen_pkg }}.schema import (
 {% for name in schema_imports | sort %}
     {{ name }},
 {% endfor %}
 )
+{% endif %}
 from {{ handlers_pkg }} import (
-{% for route in routes %}
-    handle_{{ route.name }},
+{% for route_name in routes | map(attribute="name") | sort %}
+    handle_{{ route_name }},
 {% endfor %}
 )
 {% for route in routes %}
-{% if route.paginated %}
+{% set eff_qps = route.effective_query_params() %}
+{% if route.output is none %}
+{% set ret_type = "None" %}
+{% elif route.paginated %}
 {% set ret_type = route.output ~ "Page" %}
 {% elif route.output_many %}
 {% set ret_type = "list[" ~ route.output ~ "Schema]" %}
@@ -45,7 +52,7 @@ from {{ handlers_pkg }} import (
 {% set call_args = [] %}
 {% for pp in route.path_params %}{% set _ = call_args.append(pp.name) %}{% endfor %}
 {% if route.input %}{% set _ = call_args.append("payload") %}{% endif %}
-{% for qp in route.query_params %}{% set _ = call_args.append(qp.name) %}{% endfor %}
+{% for qp in eff_qps %}{% set _ = call_args.append(qp.name) %}{% endfor %}
 {% if route.auth != "none" %}{% set _ = call_args.append("actor") %}{% endif %}
 {% set _ = call_args.append("active_effects") %}
 
@@ -57,10 +64,20 @@ from {{ handlers_pkg }} import (
 {% if route.input %}
     payload: {{ route.name | pascal }}Input,
 {% endif %}
-{% for qp in route.query_params %}
-    {{ qp.name }}: {{ py_type(qp) if qp.required else (py_type(qp) ~ " | None") }},
+{% for qp in eff_qps %}
+{% set qp_base = py_type(qp) %}
+{% set qp_t = qp_base if (qp.required or qp.default is not none) else (qp_base ~ " | None") %}
+{% if qp.default is not none %}
+    {{ qp.name }}: {{ qp_t }} = {{ qp.default | py_repr }},
+{% elif not qp.required %}
+    {{ qp.name }}: {{ qp_t }} = None,
+{% else %}
+    {{ qp.name }}: {{ qp_t }},
+{% endif %}
 {% endfor %}
-{% if route.auth != "none" %}
+{% if route.auth == "optional" %}
+    actor: Actor | None = None,
+{% elif route.auth != "none" %}
     actor: Actor,
 {% endif %}
     effects: {{ route.name | pascal }}Effects | None = None,

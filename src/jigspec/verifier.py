@@ -159,7 +159,7 @@ _COUNTEREXAMPLE_RE = re.compile(
 )
 _FAILED_TEST_RE = re.compile(r"^FAILED\s+(\S+)(?:\s+-\s+(.+))?$", re.MULTILINE)
 _ASSERTION_LINE_RE = re.compile(
-    r"^E\s+([A-Za-z_]\w*(?:Error|Exception):.*)$",
+    r"^E\s+([A-Za-z_][\w.]*(?:Error|Exception):.*)$",
     re.MULTILINE,
 )
 

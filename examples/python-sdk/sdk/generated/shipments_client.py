@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: ce7f536956ec8f1a34ebb3ef9381c99c895014a46329ae5d0ef0576b8ec2142b
+# jigspec-spec-sha256: 7b42bf0b982825a137646a82119c67913206c17cbd19ce1e3f6fd499fc5373e8
 """Typed Python HTTPX SDK client generated for module `shipments`."""
 
 from __future__ import annotations
@@ -43,6 +43,18 @@ class ApiError(RuntimeError):
         self.body = body
 
 
+def _build_headers(
+    headers: dict[str, str] | None,
+    bearer_token: str | None,
+) -> dict[str, str]:
+    merged: dict[str, str] = {"Accept": "application/json"}
+    if headers:
+        merged.update(headers)
+    if bearer_token is not None:
+        merged["Authorization"] = f"Bearer {bearer_token}"
+    return merged
+
+
 class ShipmentsClient:
     """Synchronous typed HTTPX client for `shipments` endpoints."""
 
@@ -51,13 +63,15 @@ class ShipmentsClient:
         base_url: str = "http://127.0.0.1:8000",
         *,
         timeout: float = 10.0,
+        headers: dict[str, str] | None = None,
+        bearer_token: str | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
             timeout=timeout,
             transport=transport,
-            headers={"Accept": "application/json"},
+            headers=_build_headers(headers, bearer_token),
         )
 
     def __enter__(self) -> Self:

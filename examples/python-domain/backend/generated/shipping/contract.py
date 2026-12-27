@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: a62ae007a787801182a2b51f57322ba56d4392315f09f5e9b23422310c6c2fad
+# jigspec-spec-sha256: 8b78b0d0f3437eb686c4dfa026a7ee1c5f490dcd53817b6d929c5baa1877ff19
 """Effect Protocols, domain errors, auth actor, and in-memory Fakes for `shipping`."""
 
 from __future__ import annotations

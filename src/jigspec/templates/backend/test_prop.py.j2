@@ -21,7 +21,7 @@ from typing import Literal
 {% endif %}
 {% set has_given_invariants = namespace(value=false) %}
 {% for route in routes %}
-{% if invariants_by_route[route.name] and (route.input or route.path_params or route.query_params or route.auth != "none") %}
+{% if invariants_by_route[route.name] and (route.input or route.path_params or route.effective_query_params() or route.auth != "none") %}
 {% set has_given_invariants.value = true %}
 {% endif %}
 {% endfor %}
@@ -37,34 +37,46 @@ from hypothesis import strategies as st
 {% set test_contract_imports = ["Fake" ~ module_pascal ~ "Effects"] %}
 {% if needs_auth_in_tests %}{% set _ = test_contract_imports.append("Actor") %}{% endif %}
 from {{ gen_pkg }}.contract import {{ test_contract_imports | sort | join(", ") }}
-{% set input_routes = [] %}
+{% set test_schema_imports = [] %}
 {% for route in routes %}
 {% if invariants_by_route[route.name] and route.input %}
-{% set _ = input_routes.append(route) %}
+{% set _ = test_schema_imports.append((route.name | pascal) ~ "Input") %}
 {% endif %}
 {% endfor %}
-{% if input_routes %}
+{% for ref_ent in test_ref_entities %}
+{% if (ref_ent ~ "Schema") not in test_schema_imports %}
+{% set _ = test_schema_imports.append(ref_ent ~ "Schema") %}
+{% endif %}
+{% endfor %}
+{% if test_schema_imports %}
 from {{ gen_pkg }}.schema import (
-{% for route in input_routes %}
-    {{ route.name | pascal }}Input,
+{% for cls_name in test_schema_imports | sort %}
+    {{ cls_name }},
 {% endfor %}
 )
 {% endif %}
-from {{ handlers_pkg }} import (
+{% set test_handlers = [] %}
 {% for route in routes %}
 {% if invariants_by_route[route.name] %}
-    handle_{{ route.name }},
+{% set _ = test_handlers.append("handle_" ~ route.name) %}
 {% endif %}
 {% endfor %}
+{% if test_handlers %}
+from {{ handlers_pkg }} import (
+{% for h_name in test_handlers | sort %}
+    {{ h_name }},
+{% endfor %}
 )
+{% endif %}
 {% for route in routes %}
 {% set route_invs = invariants_by_route[route.name] %}
 {% if route_invs %}
-{% set needs_given = (route.input or route.path_params or route.query_params or route.auth != "none") %}
+{% set eff_qps = route.effective_query_params() %}
+{% set needs_given = (route.input or route.path_params or eff_qps or route.auth != "none") %}
 {% set call_args = [] %}
 {% for pp in route.path_params %}{% set _ = call_args.append(pp.name) %}{% endfor %}
 {% if route.input %}{% set _ = call_args.append("payload") %}{% endif %}
-{% for qp in route.query_params %}{% set _ = call_args.append(qp.name) %}{% endfor %}
+{% for qp in eff_qps %}{% set _ = call_args.append(qp.name) %}{% endfor %}
 {% if route.auth != "none" %}{% set _ = call_args.append("actor") %}{% endif %}
 {% set _ = call_args.append("effects") %}
 
@@ -73,15 +85,19 @@ from {{ handlers_pkg }} import (
 @settings(max_examples=50, derandomize=True, database=None)
 @given(
 {% for pp in route.path_params %}
-    {{ pp.name }}={{ hypothesis_strategy(pp) }},
+    {{ pp.name }}={{ hypothesis_strategy(pp, entities_by_name) }},
 {% endfor %}
 {% for field in route.input %}
-    {{ field.name }}={{ hypothesis_strategy(field) }},
+    {{ field.name }}={{ hypothesis_strategy(field, entities_by_name) }},
 {% endfor %}
-{% for qp in route.query_params %}
-    {{ qp.name }}={{ hypothesis_strategy(qp) }},
+{% for qp in eff_qps %}
+    {{ qp.name }}={{ hypothesis_strategy(qp, entities_by_name) }},
 {% endfor %}
-{% if route.auth != "none" %}
+{% if route.auth == "optional" %}
+    actor_present=st.booleans(),
+    actor_subject_id=st.uuids().map(str),
+    actor_tenant_id=st.uuids().map(str),
+{% elif route.auth != "none" %}
     actor_subject_id=st.uuids().map(str),
     actor_tenant_id=st.uuids().map(str),
 {% endif %}
@@ -91,21 +107,33 @@ def test_{{ route.name }}_invariants(
     {{ pp.name }}: {{ py_type(pp) }},
 {% endfor %}
 {% for field in route.input %}
-    {{ field.name }}: {{ py_type(field) if field.required else (py_type(field) ~ " | None") }},
+    {{ field.name }}: {{ py_type(field) if (field.required or field.default is not none) else (py_type(field) ~ " | None") }},
 {% endfor %}
-{% for qp in route.query_params %}
-    {{ qp.name }}: {{ py_type(qp) if qp.required else (py_type(qp) ~ " | None") }},
+{% for qp in eff_qps %}
+    {{ qp.name }}: {{ py_type(qp) if (qp.required or qp.default is not none) else (py_type(qp) ~ " | None") }},
 {% endfor %}
-{% if route.auth != "none" %}
+{% if route.auth == "optional" %}
+    actor_present: bool,
+    actor_subject_id: str,
+    actor_tenant_id: str,
+{% elif route.auth != "none" %}
     actor_subject_id: str,
     actor_tenant_id: str,
 {% endif %}
 ) -> None:
     """Verify all declared invariants for `{{ route.method }} {{ route.path }}`."""
 {% for pre in route.preconditions %}
+{% if pre.op == "required_if" %}
+    if {{ pre.when_field }} == {{ pre.when_value | py_repr }}:
+        assume({{ pre.field }} is not None)
+{% elif pre.op == "forbidden_if" %}
+    if {{ pre.when_field }} == {{ pre.when_value | py_repr }}:
+        assume({{ pre.field }} is None)
+{% else %}
 {% set sym = op_symbol(pre.op) %}
     if {{ pre.left }} is not None and {{ pre.right }} is not None:
         assume({{ pre.left }} {{ sym }} {{ pre.right }})
+{% endif %}
 {% endfor %}
 {% if route.input %}
     payload = {{ route.name | pascal }}Input(
@@ -114,7 +142,18 @@ def test_{{ route.name }}_invariants(
 {% endfor %}
     )
 {% endif %}
-{% if route.auth != "none" %}
+{% if route.auth == "optional" %}
+    actor = (
+        Actor(
+            subject_id=actor_subject_id,
+            tenant_id=actor_tenant_id,
+            role="user",
+            roles=("user",),
+        )
+        if actor_present
+        else None
+    )
+{% elif route.auth != "none" %}
 {% set actor_role = route.roles[0] if route.roles else ("admin" if route.auth == "admin" else "user") %}
     actor = Actor(
         subject_id=actor_subject_id,
@@ -179,7 +218,7 @@ def test_{{ route.name }}_invariants() -> None:
 {% set repeat_args = [] %}
 {% for pp in route.path_params %}{% set _ = repeat_args.append(pp.name) %}{% endfor %}
 {% if route.input %}{% set _ = repeat_args.append("payload") %}{% endif %}
-{% for qp in route.query_params %}{% set _ = repeat_args.append(qp.name) %}{% endfor %}
+{% for qp in eff_qps %}{% set _ = repeat_args.append(qp.name) %}{% endfor %}
 {% if route.auth != "none" %}{% set _ = repeat_args.append("actor") %}{% endif %}
 {% set _ = repeat_args.append("repeat_effects") %}
 {% if async_mode %}

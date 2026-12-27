@@ -103,18 +103,56 @@ def op_symbol(op: str) -> str:
     return _OP_MAP[op]
 
 
-def py_type(field: FieldSpec | RouteInputField, entity_name: str = "") -> str:
+def py_type(
+    field: FieldSpec | RouteInputField,
+    entity_name: str = "",
+    *,
+    ref_suffix: str = "Schema",
+) -> str:
     if field.type == "list":
+        if field.items_ref is not None:
+            return f"list[{field.items_ref}{ref_suffix}]"
         item_t = field.items_type or "str"
         if item_t == "enum":
             literals = ", ".join(repr(v) for v in field.values)
             return f"list[Literal[{literals}]]"
         return f"list[{_SCALAR_PY_MAP[item_t]}]"
+    if field.type == "dict":
+        if field.value_type is None:
+            return "dict[str, object]"
+        if field.value_type == "enum":
+            literals = ", ".join(repr(v) for v in field.values)
+            return f"dict[str, Literal[{literals}]]"
+        return f"dict[str, {_SCALAR_PY_MAP[field.value_type]}]"
+    if field.type == "ref":
+        return f"{field.ref}{ref_suffix}"
     if field.type == "enum":
         if entity_name:
             return f"{entity_name}{to_pascal(field.name)}"
         literals = ", ".join(repr(v) for v in field.values)
         return f"Literal[{literals}]"
+    return _SCALAR_PY_MAP[field.type]
+
+
+def sa_py_type(field: FieldSpec) -> str:
+    """Python annotation type for SQLAlchemy `Mapped[...]` columns."""
+    if field.type == "list":
+        if field.items_ref is not None:
+            return "list[dict[str, object]]"
+        item_t = field.items_type or "str"
+        if item_t == "enum":
+            return "list[str]"
+        return f"list[{_SCALAR_PY_MAP[item_t]}]"
+    if field.type == "dict":
+        if field.value_type is None:
+            return "dict[str, object]"
+        if field.value_type == "enum":
+            return "dict[str, str]"
+        return f"dict[str, {_SCALAR_PY_MAP[field.value_type]}]"
+    if field.type == "ref":
+        return "dict[str, object]"
+    if field.type == "enum":
+        return "str"
     return _SCALAR_PY_MAP[field.type]
 
 
@@ -127,11 +165,22 @@ def pk_py_type(entity: EntitySpec) -> str:
 
 def ts_type(field: FieldSpec | RouteInputField, entity_name: str = "") -> str:
     if field.type == "list":
+        if field.items_ref is not None:
+            return f"{field.items_ref}[]"
         item_t = field.items_type or "str"
         if item_t == "enum":
             union = " | ".join(f'"{v}"' for v in field.values)
             return f"({union})[]"
         return f"{_SCALAR_TS_MAP[item_t]}[]"
+    if field.type == "dict":
+        if field.value_type is None:
+            return "Record<string, unknown>"
+        if field.value_type == "enum":
+            union = " | ".join(f'"{v}"' for v in field.values)
+            return f"Record<string, {union}>"
+        return f"Record<string, {_SCALAR_TS_MAP[field.value_type]}>"
+    if field.type == "ref":
+        return field.ref or "unknown"
     if field.type == "enum":
         if entity_name:
             return f"{entity_name}{to_pascal(field.name)}"
@@ -139,8 +188,30 @@ def ts_type(field: FieldSpec | RouteInputField, entity_name: str = "") -> str:
     return _SCALAR_TS_MAP[field.type]
 
 
+def ts_path_expr(route: RouteSpec) -> str:
+    """Interpolate `{param}` placeholders into TypeScript template literal expressions."""
+    expr = route.path
+    for pp in route.path_params:
+        expr = expr.replace(
+            "{" + pp.name + "}",
+            f"${{encodeURIComponent(String({pp.name}))}}",
+        )
+    return expr
+
+
+def py_path_expr(route: RouteSpec) -> str:
+    """Interpolate `{param}` placeholders into URL-encoded Python f-string expressions."""
+    expr = route.path
+    for pp in route.path_params:
+        expr = expr.replace(
+            "{" + pp.name + "}",
+            f"{{quote(str({pp.name}), safe='')}}",
+        )
+    return expr
+
+
 def sa_column_type(field: FieldSpec) -> str:
-    if field.type == "list":
+    if field.type in ("list", "dict", "ref"):
         return "JSON"
     if field.type == "uuid":
         return "String(36)"
@@ -184,7 +255,58 @@ def pydantic_field_args(field: FieldSpec | RouteInputField) -> str:
     return ", ".join(parts)
 
 
-def hypothesis_strategy(field: RouteInputField) -> str:
+def _scalar_hypothesis_strategy(scalar_type: str, values: list[str] | None = None) -> str:
+    item_strat_map = {
+        "str": (
+            "st.text(\n"
+            "            alphabet=st.characters(min_codepoint=97, max_codepoint=122),\n"
+            "            min_size=1,\n"
+            "            max_size=12,\n"
+            "        )"
+        ),
+        "uuid": "st.uuids().map(str)",
+        "int": "st.integers(min_value=0, max_value=1000)",
+        "float": (
+            "st.floats(\n"
+            "            min_value=0.0,\n"
+            "            max_value=1000.0,\n"
+            "            allow_nan=False,\n"
+            "            allow_infinity=False,\n"
+            "        )"
+        ),
+        "decimal": (
+            "st.decimals(\n"
+            '            min_value=Decimal("0.00"),\n'
+            '            max_value=Decimal("100.00"),\n'
+            "            allow_nan=False,\n"
+            "            allow_infinity=False,\n"
+            "            places=2,\n"
+            "        )"
+        ),
+        "bool": "st.booleans()",
+        "enum": f"st.sampled_from({(values or [])!r})",
+        "datetime": "st.datetimes()",
+    }
+    return item_strat_map[scalar_type]
+
+
+def _entity_builds_strategy(
+    entity_name: str,
+    entities_by_name: dict[str, EntitySpec],
+) -> str:
+    ent = entities_by_name[entity_name]
+    args = [
+        f"{f.name}={hypothesis_strategy(f, entities_by_name)}"
+        for f in ent.public_fields()
+    ]
+    return f"st.builds({entity_name}Schema, {', '.join(args)})"
+
+
+def hypothesis_strategy(
+    field: FieldSpec | RouteInputField,
+    entities_by_name: dict[str, EntitySpec] | None = None,
+) -> str:
+    ent_map = entities_by_name or {}
     base: str
     if field.type == "str":
         min_size = field.min_length if field.min_length is not None else 1
@@ -246,36 +368,44 @@ def hypothesis_strategy(field: RouteInputField) -> str:
             "    )"
         )
     elif field.type == "list":
-        item_t = field.items_type or "str"
-        item_strat_map = {
-            "str": (
-                "st.text("
-                "alphabet=st.characters(min_codepoint=97, max_codepoint=122), "
-                "min_size=1, max_size=12)"
-            ),
-            "uuid": "st.uuids().map(str)",
-            "int": "st.integers(min_value=0, max_value=1000)",
-            "float": (
-                "st.floats(min_value=0.0, max_value=1000.0, "
-                "allow_nan=False, allow_infinity=False)"
-            ),
-            "decimal": (
-                'st.decimals(min_value=Decimal("0.00"), max_value=Decimal("100.00"), '
-                "allow_nan=False, allow_infinity=False, places=2)"
-            ),
-            "bool": "st.booleans()",
-            "enum": f"st.sampled_from({field.values!r})",
-            "datetime": "st.datetimes()",
-        }
+        if field.items_ref is not None:
+            inner = _entity_builds_strategy(field.items_ref, ent_map)
+        else:
+            inner = _scalar_hypothesis_strategy(field.items_type or "str", field.values)
         min_items = field.min_length if field.min_length is not None else 0
         max_items = min(field.max_length, 8) if field.max_length is not None else 5
         base = (
             f"st.lists(\n"
-            f"        {item_strat_map[item_t]},\n"
+            f"        {inner},\n"
             f"        min_size={min_items},\n"
             f"        max_size={max_items},\n"
             "    )"
         )
+    elif field.type == "dict":
+        val_strat = (
+            _scalar_hypothesis_strategy(field.value_type, field.values)
+            if field.value_type is not None
+            else _scalar_hypothesis_strategy("str")
+        )
+        min_items = field.min_length if field.min_length is not None else 0
+        max_items = min(field.max_length, 6) if field.max_length is not None else 4
+        key_strat = (
+            "st.text(\n"
+            "            alphabet=st.characters(min_codepoint=97, max_codepoint=122),\n"
+            "            min_size=1,\n"
+            "            max_size=8,\n"
+            "        )"
+        )
+        base = (
+            f"st.dictionaries(\n"
+            f"        keys={key_strat},\n"
+            f"        values={val_strat},\n"
+            f"        min_size={min_items},\n"
+            f"        max_size={max_items},\n"
+            "    )"
+        )
+    elif field.type == "ref" and field.ref is not None:
+        base = _entity_builds_strategy(field.ref, ent_map)
     elif field.type == "bool":
         base = "st.booleans()"
     elif field.type == "enum":
@@ -283,8 +413,8 @@ def hypothesis_strategy(field: RouteInputField) -> str:
     else:
         base = "st.datetimes()"
 
-    if not field.required:
-        return f"st.one_of(st.none(), {base})"
+    if not field.required and field.default is None:
+        return f"st.one_of(\n        st.none(),\n        {base},\n    )"
     return base
 
 
@@ -294,6 +424,10 @@ def _safe_resolve_under(base: Path, relative: str | Path) -> Path:
     if not target.is_relative_to(base_resolved):
         raise ValueError(f"Path escapes project boundary: {target}")
     return target
+
+
+def _isort_names(names: list[str]) -> list[str]:
+    return sorted(names, key=lambda s: (not s.isupper(), s.lower(), s))
 
 
 def _make_jinja_env(templates_dir: Path | None = None) -> Environment:
@@ -328,10 +462,44 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     for inv in spec.invariants:
         invariants_by_route[inv.route].append(inv)
 
+    ordered_entities = spec.ordered_entities()
     persisted_entities = spec.persisted_entities()
 
     def _uses_type(f: FieldSpec | RouteInputField, t: str) -> bool:
-        return f.type == t or (f.type == "list" and f.items_type == t)
+        return (
+            f.type == t
+            or (f.type == "list" and f.items_type == t)
+            or (f.type == "dict" and f.value_type == t)
+        )
+
+    def _collect_ref_schemas(fields: list[RouteInputField], acc: set[str]) -> None:
+        for f in fields:
+            ref_name = f.ref or f.items_ref
+            if ref_name is not None and ref_name not in acc:
+                acc.add(ref_name)
+                for ef in entities_by_name[ref_name].public_fields():
+                    sub_ref = ef.ref or ef.items_ref
+                    if sub_ref is not None and sub_ref not in acc:
+                        acc.add(sub_ref)
+
+    test_ref_entities: set[str] = set()
+    for r in spec.routes:
+        if invariants_by_route[r.name]:
+            route_fields = [*r.path_params, *r.effective_query_params(), *r.input]
+            _collect_ref_schemas(route_fields, test_ref_entities)
+
+    def _uses_type_in_tests(t: str) -> bool:
+        for r in spec.routes:
+            if not invariants_by_route[r.name]:
+                continue
+            for f in (*r.path_params, *r.effective_query_params(), *r.input):
+                if _uses_type(f, t):
+                    return True
+        for ref_name in test_ref_entities:
+            for ef in entities_by_name[ref_name].public_fields():
+                if _uses_type(ef, t):
+                    return True
+        return False
 
     needs_datetime = any(
         _uses_type(f, "datetime")
@@ -340,7 +508,7 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     ) or any(
         _uses_type(f, "datetime")
         for r in spec.routes
-        for f in (*r.path_params, *r.query_params, *r.input)
+        for f in (*r.path_params, *r.effective_query_params(), *r.input)
     )
 
     needs_decimal = any(
@@ -350,32 +518,16 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     ) or any(
         _uses_type(f, "decimal")
         for r in spec.routes
-        for f in (*r.path_params, *r.query_params, *r.input)
+        for f in (*r.path_params, *r.effective_query_params(), *r.input)
     )
 
-    needs_decimal_in_tests = any(
-        _uses_type(f, "decimal")
-        for r in spec.routes
-        if invariants_by_route[r.name]
-        for f in (*r.path_params, *r.query_params, *r.input)
-    ) or any(
+    needs_decimal_in_tests = _uses_type_in_tests("decimal") or any(
         inv.check.kind == "field_max_decimal_places"
         for inv in spec.invariants
     )
 
-    needs_literal_in_tests = any(
-        _uses_type(f, "enum")
-        for r in spec.routes
-        if invariants_by_route[r.name]
-        for f in (*r.path_params, *r.query_params, *r.input)
-    )
-
-    needs_datetime_in_tests = any(
-        _uses_type(f, "datetime")
-        for r in spec.routes
-        if invariants_by_route[r.name]
-        for f in (*r.path_params, *r.query_params, *r.input)
-    )
+    needs_literal_in_tests = _uses_type_in_tests("enum")
+    needs_datetime_in_tests = _uses_type_in_tests("datetime")
 
     needs_literal = any(
         _uses_type(f, "enum")
@@ -384,16 +536,17 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     ) or any(
         _uses_type(f, "enum")
         for r in spec.routes
-        for f in (*r.path_params, *r.query_params, *r.input)
+        for f in (*r.path_params, *r.effective_query_params(), *r.input)
     )
 
     needs_auth = any(r.auth != "none" for r in spec.routes)
     needs_auth_in_tests = any(
         r.auth != "none" for r in spec.routes if invariants_by_route[r.name]
     )
+    needs_optional_auth = any(r.auth == "optional" for r in spec.routes)
     needs_user_auth = any(r.auth == "authenticated" for r in spec.routes)
     needs_admin_auth = any(r.auth == "admin" for r in spec.routes)
-    paginated_entities = sorted({r.output for r in spec.routes if r.paginated})
+    paginated_entities = sorted({r.output for r in spec.routes if r.paginated and r.output})
     needs_fk = any(f.foreign_key is not None for e in persisted_entities for f in e.fields)
     needs_indexes = any(bool(e.indexes) for e in persisted_entities)
     needs_preconditions = any(bool(r.preconditions) for r in spec.routes)
@@ -403,12 +556,12 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     needs_decimal_in_contract = any(
         e.field_map()[lf].type == "decimal"
         for e in persisted_entities
-        for lf in e.lookup_fields
+        for lf in (*e.lookup_fields, *e.filter_fields)
     )
     needs_datetime_in_contract = any(
         e.field_map()[lf].type == "datetime"
         for e in persisted_entities
-        for lf in e.lookup_fields
+        for lf in (*e.lookup_fields, *e.filter_fields)
     )
 
     prefix = f"{spec.paths.import_prefix}." if spec.paths.import_prefix else ""
@@ -430,12 +583,13 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
         "gen_pkg": gen_pkg,
         "handlers_pkg": handlers_pkg,
         "runtime_pkg": runtime_pkg,
-        "entities": spec.entities,
+        "entities": ordered_entities,
         "persisted_entities": persisted_entities,
         "primary_entity": primary_entity,
         "create_route": create_route,
         "list_route": list_route,
         "entities_by_name": entities_by_name,
+        "test_ref_entities": sorted(test_ref_entities),
         "routes": spec.routes,
         "invariants": spec.invariants,
         "invariants_by_route": invariants_by_route,
@@ -448,6 +602,7 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
         "needs_literal": needs_literal,
         "needs_auth": needs_auth,
         "needs_auth_in_tests": needs_auth_in_tests,
+        "needs_optional_auth": needs_optional_auth,
         "needs_user_auth": needs_user_auth,
         "needs_admin_auth": needs_admin_auth,
         "paginated_entities": paginated_entities,
@@ -458,12 +613,16 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
         "needs_decimal_in_contract": needs_decimal_in_contract,
         "needs_datetime_in_contract": needs_datetime_in_contract,
         "py_type": py_type,
+        "sa_py_type": sa_py_type,
         "pk_py_type": pk_py_type,
         "ts_type": ts_type,
+        "ts_path_expr": ts_path_expr,
+        "py_path_expr": py_path_expr,
         "sa_column_type": sa_column_type,
         "pydantic_field_args": pydantic_field_args,
         "hypothesis_strategy": hypothesis_strategy,
         "op_symbol": op_symbol,
+        "isort_names": _isort_names,
     }
 
 
@@ -522,8 +681,18 @@ def stamp_handler_hash(code: str, spec_sha256: str) -> str:
     return f"{marker_line}\n{code.rstrip()}\n"
 
 
+def _format_from_import(module: str, names: list[str]) -> list[str]:
+    unique = sorted(set(names))
+    if not unique:
+        return []
+    single = f"from {module} import {', '.join(unique)}"
+    if len(single) <= 100:
+        return [single]
+    return [f"from {module} import (", *(f"    {name}," for name in unique), ")"]
+
+
 def render_handler_stub(spec: ModuleSpec, spec_sha256: str) -> str:
-    """Render a minimal type-safe stub handler for `--no-llm` mode."""
+    """Render a minimal type-safe, Ruff-clean stub handler for `--no-llm` mode."""
     prefix = f"{spec.paths.import_prefix}." if spec.paths.import_prefix else ""
     gen_pkg = f"{prefix}generated.{spec.module}"
 
@@ -543,16 +712,17 @@ def render_handler_stub(spec: ModuleSpec, spec_sha256: str) -> str:
         contract_imports.append(f"{to_pascal(route.name)}Effects")
         if route.input:
             schema_imports.append(f"{to_pascal(route.name)}Input")
-        out_name = f"{route.output}Page" if route.paginated else f"{route.output}Schema"
-        if out_name not in schema_imports:
+        if route.output is not None:
+            out_name = f"{route.output}Page" if route.paginated else f"{route.output}Schema"
             schema_imports.append(out_name)
 
-    lines.append(f"from {gen_pkg}.contract import {', '.join(sorted(set(contract_imports)))}")
-    lines.append(f"from {gen_pkg}.schema import {', '.join(sorted(set(schema_imports)))}")
-    lines.append("")
+    lines.extend(_format_from_import(f"{gen_pkg}.contract", contract_imports))
+    lines.extend(_format_from_import(f"{gen_pkg}.schema", schema_imports))
 
     for route in spec.routes:
-        if route.paginated:
+        if route.output is None:
+            return_type = "None"
+        elif route.paginated:
             return_type = f"{route.output}Page"
         elif route.output_many:
             return_type = f"list[{route.output}Schema]"
@@ -565,16 +735,29 @@ def render_handler_stub(spec: ModuleSpec, spec_sha256: str) -> str:
             params.append(f"{pp.name}: {py_type(pp)}")
         if route.input:
             params.append(f"payload: {to_pascal(route.name)}Input")
-        for qp in route.query_params:
-            qp_t = py_type(qp) if qp.required else f"{py_type(qp)} | None"
+        for qp in route.effective_query_params():
+            if qp.default is not None:
+                qp_t = py_type(qp)
+            else:
+                qp_t = py_type(qp) if qp.required else f"{py_type(qp)} | None"
             params.append(f"{qp.name}: {qp_t}")
-        if route.auth != "none":
+        if route.auth == "optional":
+            params.append("actor: Actor | None")
+        elif route.auth != "none":
             params.append("actor: Actor")
         params.append(f"effects: {effects_type}")
 
         fn_kw = "async def" if spec.async_mode else "def"
         lines.append("")
-        lines.append(f"{fn_kw} handle_{route.name}({', '.join(params)}) -> {return_type}:")
+        lines.append("")
+        sig = f"{fn_kw} handle_{route.name}({', '.join(params)}) -> {return_type}:"
+        if len(sig) <= 100:
+            lines.append(sig)
+        else:
+            lines.append(f"{fn_kw} handle_{route.name}(")
+            for p in params:
+                lines.append(f"    {p},")
+            lines.append(f") -> {return_type}:")
         lines.append(f'    """Implement {route.method} {route.path}."""')
         lines.append(
             f'    raise NotImplementedError("Handler handle_{route.name} is not implemented yet")'

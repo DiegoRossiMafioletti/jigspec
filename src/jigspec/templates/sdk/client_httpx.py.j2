@@ -25,23 +25,38 @@ from urllib.parse import quote
 {% endif %}
 
 import httpx
-{% set needs_type_adapter = namespace(value=false) %}
+{% set pydantic_imports = ["BaseModel", "ConfigDict", "Field"] %}
 {% for route in routes %}
-{% if route.output_many and not route.paginated %}{% set needs_type_adapter.value = true %}{% endif %}
+{% if route.output is not none and route.output_many and not route.paginated and "TypeAdapter" not in pydantic_imports %}
+{% set _ = pydantic_imports.append("TypeAdapter") %}
+{% endif %}
 {% endfor %}
-from pydantic import BaseModel, ConfigDict, Field{% if needs_type_adapter.value %}, TypeAdapter{% endif %}
+{% if needs_preconditions and "model_validator" not in pydantic_imports %}
+{% set _ = pydantic_imports.append("model_validator") %}
+{% endif %}
+from pydantic import {{ pydantic_imports | sort | join(", ") }}
 
+{% set enum_defs = [] %}
 {% for entity in entities %}
 {% for field in entity.public_fields() %}
 {% if field.type == "enum" %}
-
-{{ entity.name }}{{ field.name | pascal }} = Literal[{{ field.values | map("tojson") | join(", ") }}]
+{% set _ = enum_defs.append(entity.name ~ (field.name | pascal) ~ " = Literal[" ~ (field.values | map("tojson") | join(", ")) ~ "]") %}
 {% endif %}
 {% endfor %}
 {% endfor %}
+{% if enum_defs %}
+{% for enum_def in enum_defs %}
+{{ enum_def }}
+{% endfor %}
+
+{% endif %}
 {% for entity in entities %}
+{% if loop.first %}
+
+{% else %}
 
 
+{% endif %}
 class {{ entity.name }}DTO(BaseModel):
     """Public response DTO for `{{ entity.name }}` (excludes secret fields)."""
 
@@ -49,8 +64,8 @@ class {{ entity.name }}DTO(BaseModel):
 
 {% for field in entity.public_fields() %}
 {% set field_args = pydantic_field_args(field) %}
-{% set field_t = py_type(field, entity.name) %}
-{% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
+{% set field_t = py_type(field, entity.name, ref_suffix="DTO") %}
+{% if not field.required and field.default is none %}{% set field_t = field_t ~ " | None" %}{% endif %}
 {% if field_args %}
     {{ field.name }}: {{ field_t }} = Field({{ field_args }})
 {% else %}
@@ -80,14 +95,46 @@ class {{ route.name | pascal }}Request(BaseModel):
 
 {% for field in route.input %}
 {% set field_args = pydantic_field_args(field) %}
-{% set field_t = py_type(field) %}
-{% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
+{% set field_t = py_type(field, ref_suffix="DTO") %}
+{% if not field.required and field.default is none %}{% set field_t = field_t ~ " | None" %}{% endif %}
 {% if field_args %}
     {{ field.name }}: {{ field_t }} = Field({{ field_args }})
 {% else %}
     {{ field.name }}: {{ field_t }}
 {% endif %}
 {% endfor %}
+{% if route.preconditions %}
+
+    @model_validator(mode="after")
+    def _check_preconditions(self) -> {{ route.name | pascal }}Request:
+{% for pre in route.preconditions %}
+{% if pre.op == "required_if" %}
+{% set msg = pre.message or (pre.field ~ " is required when " ~ pre.when_field ~ " == " ~ (pre.when_value | py_repr)) %}
+        if (
+            self.{{ pre.when_field }} == {{ pre.when_value | py_repr }}
+            and self.{{ pre.field }} is None
+        ):
+            raise ValueError({{ msg | py_repr }})
+{% elif pre.op == "forbidden_if" %}
+{% set msg = pre.message or (pre.field ~ " must be omitted when " ~ pre.when_field ~ " == " ~ (pre.when_value | py_repr)) %}
+        if (
+            self.{{ pre.when_field }} == {{ pre.when_value | py_repr }}
+            and self.{{ pre.field }} is not None
+        ):
+            raise ValueError({{ msg | py_repr }})
+{% else %}
+{% set sym = op_symbol(pre.op) %}
+{% set msg = pre.message or (pre.left ~ " must satisfy " ~ pre.left ~ " " ~ sym ~ " " ~ pre.right) %}
+        if (
+            self.{{ pre.left }} is not None
+            and self.{{ pre.right }} is not None
+            and not (self.{{ pre.left }} {{ sym }} self.{{ pre.right }})
+        ):
+            raise ValueError({{ msg | py_repr }})
+{% endif %}
+{% endfor %}
+        return self
+{% endif %}
 {% endif %}
 {% endfor %}
 
@@ -101,6 +148,18 @@ class ApiError(RuntimeError):
         self.body = body
 
 
+def _build_headers(
+    headers: dict[str, str] | None,
+    bearer_token: str | None,
+) -> dict[str, str]:
+    merged: dict[str, str] = {"Accept": "application/json"}
+    if headers:
+        merged.update(headers)
+    if bearer_token is not None:
+        merged["Authorization"] = f"Bearer {bearer_token}"
+    return merged
+
+
 class {{ module_pascal }}Client:
     """Synchronous typed HTTPX client for `{{ module }}` endpoints."""
 
@@ -109,13 +168,15 @@ class {{ module_pascal }}Client:
         base_url: str = "http://127.0.0.1:8000",
         *,
         timeout: float = 10.0,
+        headers: dict[str, str] | None = None,
+        bearer_token: str | None = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
         self._client = httpx.Client(
             base_url=base_url.rstrip("/"),
             timeout=timeout,
             transport=transport,
-            headers={"Accept": "application/json"},
+            headers=_build_headers(headers, bearer_token),
         )
 
     def __enter__(self) -> Self:
@@ -132,7 +193,10 @@ class {{ module_pascal }}Client:
     def close(self) -> None:
         self._client.close()
 {% for route in routes %}
-{% if route.paginated %}
+{% set eff_qps = route.effective_query_params() %}
+{% if route.output is none %}
+{% set ret_type = "None" %}
+{% elif route.paginated %}
 {% set ret_type = route.output ~ "PageDTO" %}
 {% elif route.output_many %}
 {% set ret_type = "list[" ~ route.output ~ "DTO]" %}
@@ -143,13 +207,14 @@ class {{ module_pascal }}Client:
     def {{ route.name }}(
         self,
 {% for pp in route.path_params %}
-        {{ pp.name }}: {{ py_type(pp) }},
+        {{ pp.name }}: {{ py_type(pp, ref_suffix="DTO") }},
 {% endfor %}
 {% if route.input %}
         payload: {{ route.name | pascal }}Request,
 {% endif %}
-{% for qp in route.query_params %}
-{% set qp_t = py_type(qp) if qp.required else (py_type(qp) ~ " | None") %}
+{% for qp in eff_qps %}
+{% set qp_base = py_type(qp, ref_suffix="DTO") %}
+{% set qp_t = qp_base if (qp.required or qp.default is not none) else (qp_base ~ " | None") %}
 {% if qp.default is not none %}
         {{ qp.name }}: {{ qp_t }} = {{ qp.default | py_repr }},
 {% elif not qp.required %}
@@ -161,25 +226,25 @@ class {{ module_pascal }}Client:
     ) -> {{ ret_type }}:
         """Call `{{ route.method }} {{ route.path }}`."""
 {% if route.path_params %}
-{% set path_expr = route.path %}
-{% for pp in route.path_params %}
-{% set path_expr = path_expr.replace("{" ~ pp.name ~ "}", "{quote(str(" ~ pp.name ~ "), safe='')}") %}
-{% endfor %}
-        url = f"{{ path_expr }}"
+        url = f"{{ py_path_expr(route) }}"
 {% else %}
         url = "{{ route.path }}"
 {% endif %}
-{% if route.query_params %}
+{% if eff_qps %}
         params: dict[str, str] = {}
-{% for qp in route.query_params %}
+{% for qp in eff_qps %}
+{% if qp.required or qp.default is not none %}
+        params["{{ qp.name }}"] = str({{ qp.name }})
+{% else %}
         if {{ qp.name }} is not None:
             params["{{ qp.name }}"] = str({{ qp.name }})
+{% endif %}
 {% endfor %}
 {% endif %}
         response = self._client.request(
             "{{ route.method }}",
             url,
-{% if route.query_params %}
+{% if eff_qps %}
             params=params,
 {% endif %}
 {% if route.input %}
@@ -188,7 +253,9 @@ class {{ module_pascal }}Client:
         )
         if response.is_error:
             raise ApiError(response.status_code, response.text)
-{% if route.paginated %}
+{% if route.output is none %}
+        return None
+{% elif route.paginated %}
         return {{ route.output }}PageDTO.model_validate(response.json())
 {% elif route.output_many %}
         adapter = TypeAdapter(list[{{ route.output }}DTO])
@@ -197,3 +264,111 @@ class {{ module_pascal }}Client:
         return {{ route.output }}DTO.model_validate(response.json())
 {% endif %}
 {% endfor %}
+{% if async_mode %}
+
+
+class Async{{ module_pascal }}Client:
+    """Asynchronous typed HTTPX client for `{{ module }}` endpoints."""
+
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8000",
+        *,
+        timeout: float = 10.0,
+        headers: dict[str, str] | None = None,
+        bearer_token: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            timeout=timeout,
+            transport=transport,
+            headers=_build_headers(headers, bearer_token),
+        )
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+{% for route in routes %}
+{% set eff_qps = route.effective_query_params() %}
+{% if route.output is none %}
+{% set ret_type = "None" %}
+{% elif route.paginated %}
+{% set ret_type = route.output ~ "PageDTO" %}
+{% elif route.output_many %}
+{% set ret_type = "list[" ~ route.output ~ "DTO]" %}
+{% else %}
+{% set ret_type = route.output ~ "DTO" %}
+{% endif %}
+
+    async def {{ route.name }}(
+        self,
+{% for pp in route.path_params %}
+        {{ pp.name }}: {{ py_type(pp, ref_suffix="DTO") }},
+{% endfor %}
+{% if route.input %}
+        payload: {{ route.name | pascal }}Request,
+{% endif %}
+{% for qp in eff_qps %}
+{% set qp_base = py_type(qp, ref_suffix="DTO") %}
+{% set qp_t = qp_base if (qp.required or qp.default is not none) else (qp_base ~ " | None") %}
+{% if qp.default is not none %}
+        {{ qp.name }}: {{ qp_t }} = {{ qp.default | py_repr }},
+{% elif not qp.required %}
+        {{ qp.name }}: {{ qp_t }} = None,
+{% else %}
+        {{ qp.name }}: {{ qp_t }},
+{% endif %}
+{% endfor %}
+    ) -> {{ ret_type }}:
+        """Call `{{ route.method }} {{ route.path }}`."""
+{% if route.path_params %}
+        url = f"{{ py_path_expr(route) }}"
+{% else %}
+        url = "{{ route.path }}"
+{% endif %}
+{% if eff_qps %}
+        params: dict[str, str] = {}
+{% for qp in eff_qps %}
+{% if qp.required or qp.default is not none %}
+        params["{{ qp.name }}"] = str({{ qp.name }})
+{% else %}
+        if {{ qp.name }} is not None:
+            params["{{ qp.name }}"] = str({{ qp.name }})
+{% endif %}
+{% endfor %}
+{% endif %}
+        response = await self._client.request(
+            "{{ route.method }}",
+            url,
+{% if eff_qps %}
+            params=params,
+{% endif %}
+{% if route.input %}
+            json=payload.model_dump(mode="json"),
+{% endif %}
+        )
+        if response.is_error:
+            raise ApiError(response.status_code, response.text)
+{% if route.output is none %}
+        return None
+{% elif route.paginated %}
+        return {{ route.output }}PageDTO.model_validate(response.json())
+{% elif route.output_many %}
+        adapter = TypeAdapter(list[{{ route.output }}DTO])
+        return adapter.validate_python(response.json())
+{% else %}
+        return {{ route.output }}DTO.model_validate(response.json())
+{% endif %}
+{% endfor %}
+{% endif %}

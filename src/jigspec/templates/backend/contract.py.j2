@@ -18,7 +18,7 @@ from typing import Protocol
 {% if ("db.tx" in all_effects or "db.read" in all_effects) and persisted_entities %}
 
 from {{ gen_pkg }}.schema import (
-{% for entity in persisted_entities %}
+{% for entity in persisted_entities | sort(attribute="name") %}
     {{ entity.name }}Schema,
 {% endfor %}
 )
@@ -88,17 +88,52 @@ class {{ route.name | pascal }}Effects(Protocol):
 
 {% if "db.tx" in route.effects %}
 {% for entity in persisted_entities %}
-    {{ fn_kw }} save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
+{% set save_sig = "    " ~ fn_kw ~ " save_" ~ (entity.name | snake) ~ "(self, item: " ~ entity.name ~ "Schema) -> " ~ entity.name ~ "Schema: ..." %}
+{% if save_sig | length <= 100 %}
+{{ save_sig }}
+{% else %}
+    {{ fn_kw }} save_{{ entity.name | snake }}(
+        self,
+        item: {{ entity.name }}Schema,
+    ) -> {{ entity.name }}Schema: ...
+{% endif %}
 
-    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None: ...
+{% set get_sig = "    " ~ fn_kw ~ " get_" ~ (entity.name | snake) ~ "(self, item_id: " ~ pk_py_type(entity) ~ ") -> " ~ entity.name ~ "Schema | None: ..." %}
+{% if get_sig | length <= 100 %}
+{{ get_sig }}
+{% else %}
+    {{ fn_kw }} get_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> {{ entity.name }}Schema | None: ...
+{% endif %}
 
     {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
 
-    {{ fn_kw }} delete_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> bool: ...
+{% set del_sig = "    " ~ fn_kw ~ " delete_" ~ (entity.name | snake) ~ "(self, item_id: " ~ pk_py_type(entity) ~ ") -> bool: ..." %}
+{% if del_sig | length <= 100 %}
+{{ del_sig }}
+{% else %}
+    {{ fn_kw }} delete_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> bool: ...
+{% endif %}
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(
+        self,
+        value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
+    ) -> {{ entity.name }}Schema | None: ...
+{% endfor %}
+{% for ff in entity.filter_fields %}
+{% set ff_field = entity.field_map()[ff] %}
+
+    {{ fn_kw }} list_{{ entity.table }}_by_{{ ff }}(
+        self,
+        value: {{ "str" if ff_field.type == "enum" else py_type(ff_field) }},
+    ) -> list[{{ entity.name }}Schema]: ...
 {% endfor %}
 {% endfor %}
     {{ fn_kw }} commit(self) -> None: ...
@@ -106,13 +141,32 @@ class {{ route.name | pascal }}Effects(Protocol):
     {{ fn_kw }} rollback(self) -> None: ...
 {% elif "db.read" in route.effects %}
 {% for entity in persisted_entities %}
-    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None: ...
+{% set get_sig = "    " ~ fn_kw ~ " get_" ~ (entity.name | snake) ~ "(self, item_id: " ~ pk_py_type(entity) ~ ") -> " ~ entity.name ~ "Schema | None: ..." %}
+{% if get_sig | length <= 100 %}
+{{ get_sig }}
+{% else %}
+    {{ fn_kw }} get_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> {{ entity.name }}Schema | None: ...
+{% endif %}
 
     {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(
+        self,
+        value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
+    ) -> {{ entity.name }}Schema | None: ...
+{% endfor %}
+{% for ff in entity.filter_fields %}
+{% set ff_field = entity.field_map()[ff] %}
+
+    {{ fn_kw }} list_{{ entity.table }}_by_{{ ff }}(
+        self,
+        value: {{ "str" if ff_field.type == "enum" else py_type(ff_field) }},
+    ) -> list[{{ entity.name }}Schema]: ...
 {% endfor %}
 {% endfor %}
 {% endif %}
@@ -130,17 +184,52 @@ class {{ module_pascal }}Effects(Protocol):
 
 {% if "db.tx" in all_effects %}
 {% for entity in persisted_entities %}
-    {{ fn_kw }} save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
+{% set save_sig = "    " ~ fn_kw ~ " save_" ~ (entity.name | snake) ~ "(self, item: " ~ entity.name ~ "Schema) -> " ~ entity.name ~ "Schema: ..." %}
+{% if save_sig | length <= 100 %}
+{{ save_sig }}
+{% else %}
+    {{ fn_kw }} save_{{ entity.name | snake }}(
+        self,
+        item: {{ entity.name }}Schema,
+    ) -> {{ entity.name }}Schema: ...
+{% endif %}
 
-    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None: ...
+{% set get_sig = "    " ~ fn_kw ~ " get_" ~ (entity.name | snake) ~ "(self, item_id: " ~ pk_py_type(entity) ~ ") -> " ~ entity.name ~ "Schema | None: ..." %}
+{% if get_sig | length <= 100 %}
+{{ get_sig }}
+{% else %}
+    {{ fn_kw }} get_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> {{ entity.name }}Schema | None: ...
+{% endif %}
 
     {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
 
-    {{ fn_kw }} delete_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> bool: ...
+{% set del_sig = "    " ~ fn_kw ~ " delete_" ~ (entity.name | snake) ~ "(self, item_id: " ~ pk_py_type(entity) ~ ") -> bool: ..." %}
+{% if del_sig | length <= 100 %}
+{{ del_sig }}
+{% else %}
+    {{ fn_kw }} delete_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> bool: ...
+{% endif %}
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(
+        self,
+        value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
+    ) -> {{ entity.name }}Schema | None: ...
+{% endfor %}
+{% for ff in entity.filter_fields %}
+{% set ff_field = entity.field_map()[ff] %}
+
+    {{ fn_kw }} list_{{ entity.table }}_by_{{ ff }}(
+        self,
+        value: {{ "str" if ff_field.type == "enum" else py_type(ff_field) }},
+    ) -> list[{{ entity.name }}Schema]: ...
 {% endfor %}
 {% endfor %}
     {{ fn_kw }} commit(self) -> None: ...
@@ -148,13 +237,32 @@ class {{ module_pascal }}Effects(Protocol):
     {{ fn_kw }} rollback(self) -> None: ...
 {% elif "db.read" in all_effects %}
 {% for entity in persisted_entities %}
-    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None: ...
+{% set get_sig = "    " ~ fn_kw ~ " get_" ~ (entity.name | snake) ~ "(self, item_id: " ~ pk_py_type(entity) ~ ") -> " ~ entity.name ~ "Schema | None: ..." %}
+{% if get_sig | length <= 100 %}
+{{ get_sig }}
+{% else %}
+    {{ fn_kw }} get_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> {{ entity.name }}Schema | None: ...
+{% endif %}
 
     {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(
+        self,
+        value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
+    ) -> {{ entity.name }}Schema | None: ...
+{% endfor %}
+{% for ff in entity.filter_fields %}
+{% set ff_field = entity.field_map()[ff] %}
+
+    {{ fn_kw }} list_{{ entity.table }}_by_{{ ff }}(
+        self,
+        value: {{ "str" if ff_field.type == "enum" else py_type(ff_field) }},
+    ) -> list[{{ entity.name }}Schema]: ...
 {% endfor %}
 {% endfor %}
 {% endif %}
@@ -189,7 +297,10 @@ class Fake{{ module_pascal }}Effects:
 {% for entity in persisted_entities %}
 {% set pk = entity.pk_field() %}
 
-    {{ fn_kw }} save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema:
+    {{ fn_kw }} save_{{ entity.name | snake }}(
+        self,
+        item: {{ entity.name }}Schema,
+    ) -> {{ entity.name }}Schema:
         for idx, existing in enumerate(self.saved_{{ entity.table }}):
             if existing.{{ pk.name }} == item.{{ pk.name }}:
                 self.saved_{{ entity.table }}[idx] = item
@@ -197,7 +308,10 @@ class Fake{{ module_pascal }}Effects:
         self.saved_{{ entity.table }}.append(item)
         return item
 
-    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None:
+    {{ fn_kw }} get_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> {{ entity.name }}Schema | None:
         for existing in self.saved_{{ entity.table }}:
             if existing.{{ pk.name }} == item_id:
                 return existing
@@ -206,7 +320,10 @@ class Fake{{ module_pascal }}Effects:
     {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]:
         return list(self.saved_{{ entity.table }})
 
-    {{ fn_kw }} delete_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> bool:
+    {{ fn_kw }} delete_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> bool:
         for idx, existing in enumerate(self.saved_{{ entity.table }}):
             if existing.{{ pk.name }} == item_id:
                 del self.saved_{{ entity.table }}[idx]
@@ -224,6 +341,19 @@ class Fake{{ module_pascal }}Effects:
                 return existing
         return None
 {% endfor %}
+{% for ff in entity.filter_fields %}
+{% set ff_field = entity.field_map()[ff] %}
+
+    {{ fn_kw }} list_{{ entity.table }}_by_{{ ff }}(
+        self,
+        value: {{ "str" if ff_field.type == "enum" else py_type(ff_field) }},
+    ) -> list[{{ entity.name }}Schema]:
+        return [
+            existing
+            for existing in self.saved_{{ entity.table }}
+            if existing.{{ ff }} == value
+        ]
+{% endfor %}
 {% endfor %}
 
     {{ fn_kw }} commit(self) -> None:
@@ -235,7 +365,10 @@ class Fake{{ module_pascal }}Effects:
 {% for entity in persisted_entities %}
 {% set pk = entity.pk_field() %}
 
-    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None:
+    {{ fn_kw }} get_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> {{ entity.name }}Schema | None:
         for existing in self.saved_{{ entity.table }}:
             if existing.{{ pk.name }} == item_id:
                 return existing
@@ -254,6 +387,19 @@ class Fake{{ module_pascal }}Effects:
             if existing.{{ lf }} == value:
                 return existing
         return None
+{% endfor %}
+{% for ff in entity.filter_fields %}
+{% set ff_field = entity.field_map()[ff] %}
+
+    {{ fn_kw }} list_{{ entity.table }}_by_{{ ff }}(
+        self,
+        value: {{ "str" if ff_field.type == "enum" else py_type(ff_field) }},
+    ) -> list[{{ entity.name }}Schema]:
+        return [
+            existing
+            for existing in self.saved_{{ entity.table }}
+            if existing.{{ ff }} == value
+        ]
 {% endfor %}
 {% endfor %}
 {% endif %}

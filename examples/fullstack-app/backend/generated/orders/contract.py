@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: 7832756cf583252f18c23f9d5db0d1d8f46c429fa645dbeb3cbc8177b9cdbd0a
+# jigspec-spec-sha256: 70782e6ae13164d24dc9ab5216100053f1ae3bf50e8221c4512b7af0b8294857
 """Effect Protocols, domain errors, auth actor, and in-memory Fakes for `orders`."""
 
 from __future__ import annotations
@@ -101,7 +101,10 @@ class FakeOrdersEffects:
         self.rolled_back: bool = False
         self.published_events: list[PublishedEvent] = []
 
-    def save_order(self, item: OrderSchema) -> OrderSchema:
+    def save_order(
+        self,
+        item: OrderSchema,
+    ) -> OrderSchema:
         for idx, existing in enumerate(self.saved_orders):
             if existing.id == item.id:
                 self.saved_orders[idx] = item
@@ -109,7 +112,10 @@ class FakeOrdersEffects:
         self.saved_orders.append(item)
         return item
 
-    def get_order(self, item_id: str) -> OrderSchema | None:
+    def get_order(
+        self,
+        item_id: str,
+    ) -> OrderSchema | None:
         for existing in self.saved_orders:
             if existing.id == item_id:
                 return existing
@@ -118,7 +124,10 @@ class FakeOrdersEffects:
     def list_orders(self) -> list[OrderSchema]:
         return list(self.saved_orders)
 
-    def delete_order(self, item_id: str) -> bool:
+    def delete_order(
+        self,
+        item_id: str,
+    ) -> bool:
         for idx, existing in enumerate(self.saved_orders):
             if existing.id == item_id:
                 del self.saved_orders[idx]

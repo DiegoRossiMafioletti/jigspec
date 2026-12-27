@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: ce7f536956ec8f1a34ebb3ef9381c99c895014a46329ae5d0ef0576b8ec2142b
+# jigspec-spec-sha256: 7b42bf0b982825a137646a82119c67913206c17cbd19ce1e3f6fd499fc5373e8
 """Effect Protocols, domain errors, auth actor, and in-memory Fakes for `shipments`."""
 
 from __future__ import annotations
@@ -101,7 +101,10 @@ class FakeShipmentsEffects:
         self.rolled_back: bool = False
         self.published_events: list[PublishedEvent] = []
 
-    def save_shipment(self, item: ShipmentSchema) -> ShipmentSchema:
+    def save_shipment(
+        self,
+        item: ShipmentSchema,
+    ) -> ShipmentSchema:
         for idx, existing in enumerate(self.saved_shipments):
             if existing.id == item.id:
                 self.saved_shipments[idx] = item
@@ -109,7 +112,10 @@ class FakeShipmentsEffects:
         self.saved_shipments.append(item)
         return item
 
-    def get_shipment(self, item_id: str) -> ShipmentSchema | None:
+    def get_shipment(
+        self,
+        item_id: str,
+    ) -> ShipmentSchema | None:
         for existing in self.saved_shipments:
             if existing.id == item_id:
                 return existing
@@ -118,7 +124,10 @@ class FakeShipmentsEffects:
     def list_shipments(self) -> list[ShipmentSchema]:
         return list(self.saved_shipments)
 
-    def delete_shipment(self, item_id: str) -> bool:
+    def delete_shipment(
+        self,
+        item_id: str,
+    ) -> bool:
         for idx, existing in enumerate(self.saved_shipments):
             if existing.id == item_id:
                 del self.saved_shipments[idx]

@@ -8,8 +8,8 @@ from __future__ import annotations
 {% set model_has_dec = namespace(value=false) %}
 {% for entity in persisted_entities %}
 {% for field in entity.fields %}
-{% if field.type == "datetime" or field.items_type == "datetime" %}{% set model_has_dt.value = true %}{% endif %}
-{% if field.type == "decimal" or field.items_type == "decimal" %}{% set model_has_dec.value = true %}{% endif %}
+{% if field.type == "datetime" or field.items_type == "datetime" or field.value_type == "datetime" %}{% set model_has_dt.value = true %}{% endif %}
+{% if field.type == "decimal" or field.items_type == "decimal" or field.value_type == "decimal" %}{% set model_has_dec.value = true %}{% endif %}
 {% endfor %}
 {% endfor %}
 {% if model_has_dt.value %}
@@ -32,10 +32,10 @@ from decimal import Decimal
 {% if field.type == "decimal" and "Numeric" not in sa_imports %}{% set _ = sa_imports.append("Numeric") %}{% endif %}
 {% if field.type == "bool" and "Boolean" not in sa_imports %}{% set _ = sa_imports.append("Boolean") %}{% endif %}
 {% if field.type == "datetime" and "DateTime" not in sa_imports %}{% set _ = sa_imports.append("DateTime") %}{% endif %}
-{% if field.type == "list" and "JSON" not in sa_imports %}{% set _ = sa_imports.append("JSON") %}{% endif %}
+{% if field.type in ("list", "dict", "ref") and "JSON" not in sa_imports %}{% set _ = sa_imports.append("JSON") %}{% endif %}
 {% endfor %}
 {% endfor %}
-from sqlalchemy import {{ sa_imports | sort | join(", ") }}
+from sqlalchemy import {{ isort_names(sa_imports) | join(", ") }}
 from sqlalchemy.orm import Mapped, mapped_column
 
 from {{ runtime_pkg }}.db import Base
@@ -56,20 +56,29 @@ class {{ entity.name }}Model(Base):
 
 {% for field in entity.fields %}
 {% set col_args = [sa_column_type(field)] %}
-{% if field.foreign_key %}{% set _ = col_args.append('ForeignKey("' ~ field.foreign_key ~ '")') %}{% endif %}
+{% if field.foreign_key %}
+{% if field.ondelete %}
+{% set _ = col_args.append('ForeignKey("' ~ field.foreign_key ~ '", ondelete="' ~ field.ondelete ~ '")') %}
+{% else %}
+{% set _ = col_args.append('ForeignKey("' ~ field.foreign_key ~ '")') %}
+{% endif %}
+{% endif %}
 {% if field.primary_key %}{% set _ = col_args.append("primary_key=True") %}{% endif %}
 {% if field.index %}{% set _ = col_args.append("index=True") %}{% endif %}
 {% if field.unique %}{% set _ = col_args.append("unique=True") %}{% endif %}
 {% if not field.primary_key %}{% set _ = col_args.append("nullable=" ~ ("False" if field.required else "True")) %}{% endif %}
 {% if field.default is not none %}{% set _ = col_args.append("default=" ~ (field.default | py_repr)) %}{% endif %}
-{% if field.type == "list" %}
-{% set py_t = "list[object]" %}
-{% elif field.type == "enum" %}
-{% set py_t = "str" %}
-{% else %}
-{% set py_t = py_type(field) %}
-{% endif %}
+{% set py_t = sa_py_type(field) %}
 {% if not field.required and not field.primary_key %}{% set py_t = py_t ~ " | None" %}{% endif %}
-    {{ field.name }}: Mapped[{{ py_t }}] = mapped_column({{ col_args | join(", ") }})
+{% set single_line = "    " ~ field.name ~ ": Mapped[" ~ py_t ~ "] = mapped_column(" ~ (col_args | join(", ")) ~ ")" %}
+{% if single_line | length <= 100 %}
+{{ single_line }}
+{% else %}
+    {{ field.name }}: Mapped[{{ py_t }}] = mapped_column(
+{% for arg in col_args %}
+        {{ arg }},
+{% endfor %}
+    )
+{% endif %}
 {% endfor %}
 {% endfor %}

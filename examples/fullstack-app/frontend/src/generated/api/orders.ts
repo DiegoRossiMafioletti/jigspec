@@ -1,5 +1,5 @@
 // AUTO-GENERATED — DO NOT EDIT
-// jigspec-spec-sha256: 7832756cf583252f18c23f9d5db0d1d8f46c429fa645dbeb3cbc8177b9cdbd0a
+// jigspec-spec-sha256: 70782e6ae13164d24dc9ab5216100053f1ae3bf50e8221c4512b7af0b8294857
 
 export type OrderStatus = "pending" | "paid" | "cancelled";
 
@@ -13,6 +13,11 @@ export interface Order {
 export interface CreateOrderInput {
   customer_id: string;
   total: number;
+}
+
+export interface RequestOptions {
+  headers?: Record<string, string>;
+  credentials?: RequestCredentials;
 }
 
 export class ApiError extends Error {
@@ -33,13 +38,16 @@ const DEFAULT_BASE_URL =
 export async function createOrder(
   input: CreateOrderInput,
   baseUrl: string = DEFAULT_BASE_URL,
+  options?: RequestOptions,
 ): Promise<Order> {
   const url = `${baseUrl}/orders`;
   const response = await fetch(url, {
     method: "POST",
+    credentials: options?.credentials,
     headers: {
       Accept: "application/json",
       "Content-Type": "application/json",
+      ...(options?.headers ?? {}),
     },
     body: JSON.stringify(input),
   });
@@ -54,12 +62,15 @@ export async function createOrder(
 
 export async function listOrders(
   baseUrl: string = DEFAULT_BASE_URL,
+  options?: RequestOptions,
 ): Promise<Order[]> {
   const url = `${baseUrl}/orders`;
   const response = await fetch(url, {
     method: "GET",
+    credentials: options?.credentials,
     headers: {
       Accept: "application/json",
+      ...(options?.headers ?? {}),
     },
   });
 

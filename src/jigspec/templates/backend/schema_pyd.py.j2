@@ -16,19 +16,31 @@ from typing import Literal
 {% if needs_datetime or needs_decimal or needs_literal %}
 
 {% endif %}
-from pydantic import BaseModel, ConfigDict, Field{% if needs_preconditions %}, model_validator{% endif %}
+{% set pydantic_imports = ["BaseModel", "ConfigDict", "Field"] %}
+{% if needs_preconditions %}{% set _ = pydantic_imports.append("model_validator") %}{% endif %}
+from pydantic import {{ pydantic_imports | sort | join(", ") }}
 
+{% set enum_defs = [] %}
 {% for entity in entities %}
 {% for field in entity.public_fields() %}
 {% if field.type == "enum" %}
-
-{{ entity.name }}{{ field.name | pascal }} = Literal[{{ field.values | map("tojson") | join(", ") }}]
+{% set _ = enum_defs.append(entity.name ~ (field.name | pascal) ~ " = Literal[" ~ (field.values | map("tojson") | join(", ")) ~ "]") %}
 {% endif %}
 {% endfor %}
 {% endfor %}
+{% if enum_defs %}
+{% for enum_def in enum_defs %}
+{{ enum_def }}
+{% endfor %}
+
+{% endif %}
 {% for entity in entities %}
+{% if loop.first %}
+
+{% else %}
 
 
+{% endif %}
 class {{ entity.name }}Schema(BaseModel):
     """Public contract schema for `{{ entity.name }}` (excludes secret fields)."""
 
@@ -37,7 +49,7 @@ class {{ entity.name }}Schema(BaseModel):
 {% for field in entity.public_fields() %}
 {% set field_args = pydantic_field_args(field) %}
 {% set field_t = py_type(field, entity.name) %}
-{% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
+{% if not field.required and field.default is none %}{% set field_t = field_t ~ " | None" %}{% endif %}
 {% if field_args %}
     {{ field.name }}: {{ field_t }} = Field({{ field_args }})
 {% else %}
@@ -68,7 +80,7 @@ class {{ route.name | pascal }}Input(BaseModel):
 {% for field in route.input %}
 {% set field_args = pydantic_field_args(field) %}
 {% set field_t = py_type(field) %}
-{% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
+{% if not field.required and field.default is none %}{% set field_t = field_t ~ " | None" %}{% endif %}
 {% if field_args %}
     {{ field.name }}: {{ field_t }} = Field({{ field_args }})
 {% else %}
@@ -80,6 +92,21 @@ class {{ route.name | pascal }}Input(BaseModel):
     @model_validator(mode="after")
     def _check_preconditions(self) -> {{ route.name | pascal }}Input:
 {% for pre in route.preconditions %}
+{% if pre.op == "required_if" %}
+{% set msg = pre.message or (pre.field ~ " is required when " ~ pre.when_field ~ " == " ~ (pre.when_value | py_repr)) %}
+        if (
+            self.{{ pre.when_field }} == {{ pre.when_value | py_repr }}
+            and self.{{ pre.field }} is None
+        ):
+            raise ValueError({{ msg | py_repr }})
+{% elif pre.op == "forbidden_if" %}
+{% set msg = pre.message or (pre.field ~ " must be omitted when " ~ pre.when_field ~ " == " ~ (pre.when_value | py_repr)) %}
+        if (
+            self.{{ pre.when_field }} == {{ pre.when_value | py_repr }}
+            and self.{{ pre.field }} is not None
+        ):
+            raise ValueError({{ msg | py_repr }})
+{% else %}
 {% set sym = op_symbol(pre.op) %}
 {% set msg = pre.message or (pre.left ~ " must satisfy " ~ pre.left ~ " " ~ sym ~ " " ~ pre.right) %}
         if (
@@ -88,6 +115,7 @@ class {{ route.name | pascal }}Input(BaseModel):
             and not (self.{{ pre.left }} {{ sym }} self.{{ pre.right }})
         ):
             raise ValueError({{ msg | py_repr }})
+{% endif %}
 {% endfor %}
         return self
 {% endif %}
