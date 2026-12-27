@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 88" width="360" height="88" role="img" aria-label="jigspec logo">
+  <style>
+    .word { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+    .sub  { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  </style>
+
+  <!-- Minimalist emblem: a precision jig frame holding a single golden handler slot + subtle J-hook contour -->
+  <g transform="translate(8, 8)">
+    <!-- Outer frame (the deterministic jig) -->
+    <rect x="2" y="2" width="68" height="68" rx="14" fill="#fcfbf7" stroke="#27272a" stroke-width="2.6"/>
+
+    <!-- Top & bottom structural guide rails -->
+    <line x1="15" y1="18" x2="57" y2="18" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round"/>
+    <line x1="15" y1="54" x2="57" y2="54" stroke="#94a3b8" stroke-width="2.2" stroke-linecap="round"/>
+
+    <!-- Centered handler slot (the constrained LLM sandbox) -->
+    <rect x="16" y="26" width="40" height="20" rx="5" fill="#fef3c7" stroke="#b45309" stroke-width="2" stroke-dasharray="4,2.5"/>
+
+    <!-- Minimal fishing-jig / J-hook mark anchored cleanly inside the slot -->
+    <path d="M 41 31 L 41 39.5 C 41 42.5 38.6 44 35.8 44 C 33 44 31 42.3 31 39.6" fill="none" stroke="#18181b" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="41" cy="30.5" r="2.1" fill="#b45309"/>
+    <path d="M 29.2 41.2 L 31 39.2 L 32.8 41.2" fill="none" stroke="#18181b" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="94" y="47" class="word" fill="#18181b" font-size="34" font-weight="800" letter-spacing="-0.8">jig<tspan fill="#b45309">spec</tspan></text>
+  <text x="96" y="67" class="sub" fill="#71717a" font-size="11.5">contract-driven AI codegen</text>
+</svg>

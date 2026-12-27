@@ -25,7 +25,7 @@ jobs:
         run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --frozen --python 3.12
+        run: uv sync --frozen --all-extras --python 3.12
 
       - name: Pyright (strict)
         run: uv run pyright

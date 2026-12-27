@@ -1,6 +1,20 @@
-# jigspec
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/jigspec-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/jigspec-logo.svg" />
+    <img src="docs/assets/jigspec-logo.svg" alt="jigspec logo" width="320" />
+  </picture>
+</p>
 
-**Stop paying probabilistic LLMs to regenerate deterministic infrastructure.**
+<p align="center">
+  <strong>Stop paying probabilistic LLMs to regenerate deterministic infrastructure.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/DiegoRossiMafioletti/jigspec/actions/workflows/ci.yml"><img src="https://github.com/DiegoRossiMafioletti/jigspec/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/python-3.12%2B-3776ab.svg" alt="Python 3.12+" />
+</p>
 
 <p align="center">
   <img src="docs/assets/jigspec-overview.svg" alt="jigspec architecture overview: declarative spec splits deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis" width="100%" />
@@ -122,12 +136,18 @@ Override any built-in `.j2` template per project with `--templates-dir <dir>`.
 
 ## Quickstart
 
-### 1. Install the Python environment (editable mode)
+### 1. Install `jigspec`
 
 ```bash
+# From PyPI (once published)
+pip install jigspec
+# With FastAPI + SQLAlchemy + HTTPX runtime extras:
+pip install "jigspec[all]"
+
+# Or editable from this repository (development & examples)
 uv venv --python 3.12 .venv
 source .venv/bin/activate
-uv pip install -e .
+uv pip install -e ".[all]"
 ```
 
 ### 2. Build and verify all 4 target examples (offline `--no-llm` mode)

@@ -5,10 +5,36 @@ build-backend = "hatchling.build"
 [project]
 name = "jigspec"
 version = "0.1.0"
-description = "Contract-driven meta-framework separating deterministic codegen from an LLM handler sandbox with closed-loop verification."
+description = "Contract-driven meta-framework separating deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis."
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Diego Rossi Mafioletti" },
+]
+keywords = [
+    "ai",
+    "llm",
+    "codegen",
+    "spec-driven-development",
+    "contracts",
+    "pyright",
+    "hypothesis",
+    "fastapi",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Code Generators",
+    "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
+]
 dependencies = [
     "typer>=0.30.1",
     "rich>=15.0.0",
@@ -16,10 +42,6 @@ dependencies = [
     "pyyaml>=6.0.5",
     "jinja2>=3.1.6",
     "openai>=3.76.1",
-    "httpx>=0.29.0",
-    "fastapi>=0.168.5",
-    "sqlalchemy>=2.1.10",
-    "uvicorn>=0.58.0",
     "pyright>=1.1.414",
     "pytest>=9.2.0",
     "hypothesis>=6.179.0",
@@ -27,9 +49,29 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+fastapi = [
+    "fastapi>=0.168.5",
+    "sqlalchemy>=2.1.10",
+    "uvicorn>=0.58.0",
+]
+sdk = [
+    "httpx>=0.29.0",
+]
+all = [
+    "fastapi>=0.168.5",
+    "sqlalchemy>=2.1.10",
+    "uvicorn>=0.58.0",
+    "httpx>=0.29.0",
+]
 audit = [
     "pip-audit>=2.10.1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/DiegoRossiMafioletti/jigspec"
+Repository = "https://github.com/DiegoRossiMafioletti/jigspec"
+Issues = "https://github.com/DiegoRossiMafioletti/jigspec/issues"
+Documentation = "https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/WHY_JIGSPEC.md"
 
 [project.scripts]
 jigspec = "jigspec.cli:app"
