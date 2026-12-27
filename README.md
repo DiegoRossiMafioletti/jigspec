@@ -178,7 +178,10 @@ jigspec scaffold-runtime specs/orders.spec.yaml
 jigspec from-openapi openapi.json --module orders --out specs/orders.spec.yaml
 ```
 
-### What `.spec.yaml` & CLI Support (`v0.5.0`)
+### What `.spec.yaml` & CLI Support (`v0.6.0`)
+- **Native AI Coding-Agent Integration (Antigravity, Claude Code, Codex, Cursor):**
+  - `jigspec install-agent --agent all --with-mcp` installs the portable `jigspec` `SKILL.md`, `AGENTS.md`/`CLAUDE.md`, **PreToolUse guard hooks** (`jigspec guard-hook`) that physically block edits inside `generated/`, and MCP configs (`.agents/mcp_config.json` & `.mcp.json`).
+  - `jigspec mcp` runs a **zero-dependency MCP JSON-RPC 2.0 stdio server** exposing `jigspec_build`, `jigspec_verify`, `jigspec_check`, `jigspec_scaffold_runtime`, `jigspec_from_openapi`, and `jigspec_eject` directly to your coding agent — no separate `OPENAI_API_KEY` required!
 - **Production Runtime Scaffold & CI Drift Guard:** `jigspec scaffold-runtime <spec>` generates editable SQLAlchemy 2.0 sync/async adapters (`runtime/db.py`, `runtime/auth.py`, `runtime/effects.py`, `main.py`) strictly typed against `<Module>Effects`; `jigspec check <path>` guards CI against manual edits in `generated/` or stale handlers; `jigspec from-openapi` imports OpenAPI 3.x specs for Strangler Fig adoption.
 - **Sync & Async (`async: true`):** generate synchronous or full `async def` / `await` routers, effect `Protocol`s, fakes, `Async<Module>Client` HTTPX SDKs, and Hypothesis tests (`asyncio.run`).
 - **Entities, Nested DTOs & ORM:** `uuid`, `str`, `int`, `float`, `decimal` (`precision`/`scale`), `bool`, `datetime`, `enum`, `list` (`items_type` or `items_ref`), `dict` (`value_type`), nested DTO `ref`, `required: false`, `secret: true` (persisted in ORM, excluded from public API schemas and TS/SDK clients), `persisted: false` (pure DTOs without DB tables), `foreign_key` + `ondelete` (`CASCADE | SET NULL | RESTRICT`), `index`, composite `indexes`, `unique`, typed PKs (`int`/`uuid`) in `get_`/`delete_`, 1:1 `lookup_fields` (`find_*`), and 1:N `filter_fields` (`list_*_by_*`).
@@ -186,7 +189,17 @@ jigspec from-openapi openapi.json --module orders --out specs/orders.spec.yaml
 - **Structured Domain Errors (HTTP-agnostic):** handlers raise `NotFoundError` (`404`), `ConflictError` (`409`), `ForbiddenError` (`403`), or `ValidationDomainError` (`400`) with optional `code` and `field` metadata; generated routers roll back transactions and map HTTP responses automatically.
 - **Incremental Adoption:** configure `paths.import_prefix` (e.g., `app`) to drop generated modules straight into an existing package layout.
 
-### 3. Run with an LLM (OpenAI Cloud or local Ollama)
+### 3. Use directly inside Antigravity / Claude Code (recommended) or via LLM API
+
+```bash
+# Install Skill + generated/ PreToolUse guard hook + MCP config in your project
+jigspec install-agent --agent all --with-mcp
+
+# Or start the zero-dependency MCP stdio server manually
+jigspec mcp
+```
+
+Or invoke `jigspec`'s built-in OpenAI-compatible runner (OpenAI Cloud or local Ollama):
 
 ```bash
 # OpenAI Cloud

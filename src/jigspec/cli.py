@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -11,6 +13,12 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from jigspec.agent_install import (
+    AgentTarget,
+    HookFormat,
+    evaluate_guard_hook,
+    install_agent_integration,
+)
 from jigspec.codegen import (
     DriftReport,
     check_spec,
@@ -21,6 +29,7 @@ from jigspec.codegen import (
     scaffold_runtime,
 )
 from jigspec.llm_runner import LLMConfig, generate_handler_with_llm
+from jigspec.mcp_server import serve_stdio
 from jigspec.openapi_importer import import_openapi
 from jigspec.spec_schema import TargetName, load_spec, resolve_project_root
 from jigspec.verifier import verify_module
@@ -449,3 +458,81 @@ def from_openapi_cmd(
         f"[bold green]Imported OpenAPI[/bold green] -> [cyan]{out}[/cyan] "
         f"({len(spec.entities)} entities, {len(spec.routes)} routes)"
     )
+
+
+@app.command("mcp")
+def mcp_cmd() -> None:
+    """Start the zero-dependency MCP JSON-RPC 2.0 server over stdio."""
+    serve_stdio()
+
+
+@app.command("guard-hook")
+def guard_hook_cmd(
+    fmt: Annotated[
+        HookFormat,
+        typer.Option(
+            "--format",
+            help="Agent hook JSON contract (`antigravity` or `claude`).",
+        ),
+    ] = "antigravity",
+) -> None:
+    """PreToolUse hook command blocking AI agent edits inside `generated/`."""
+    payload = sys.stdin.read()
+    decision = evaluate_guard_hook(payload, fmt=fmt)
+    typer.echo(json.dumps(decision))
+
+
+@app.command("install-agent")
+def install_agent_cmd(
+    project_dir: Annotated[
+        Path,
+        typer.Option(
+            "--project-dir",
+            help="Project root where agent skills, hooks, and MCP configs will be installed.",
+        ),
+    ] = Path("."),
+    agent: Annotated[
+        AgentTarget,
+        typer.Option(
+            "--agent",
+            help="Target AI coding agent (`antigravity`, `claude`, or `all`).",
+        ),
+    ] = "all",
+    with_mcp: Annotated[
+        bool,
+        typer.Option(
+            "--with-mcp/--no-mcp",
+            help="Also write/merge MCP server configuration (`jigspec mcp`).",
+        ),
+    ] = True,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Overwrite existing SKILL.md / AGENTS.md / CLAUDE.md files.",
+        ),
+    ] = False,
+) -> None:
+    """Install jigspec Skill, `generated/` PreToolUse guard hook, and MCP config."""
+    result = install_agent_integration(
+        project_dir,
+        agent=agent,
+        with_mcp=with_mcp,
+        force=force,
+    )
+    console.print(
+        f"[bold green]Installed jigspec agent integration[/bold green] "
+        f"([cyan]{agent}[/cyan]) in {result.project_root}:"
+    )
+    for path in result.written:
+        console.print(f"  + {path.relative_to(result.project_root)}")
+    if result.skipped:
+        console.print("[yellow]Skipped existing files (use --force to overwrite):[/yellow]")
+        for path in result.skipped:
+            console.print(f"  = {path.relative_to(result.project_root)}")
+    if with_mcp and agent in ("antigravity", "all"):
+        console.print(
+            "[dim]Tip (Antigravity global MCP): copy the `mcpServers.jigspec` entry from "
+            ".agents/mcp_config.json into ~/.gemini/config/mcp_config.json to enable `jigspec` "
+            "tools globally.[/dim]"
+        )

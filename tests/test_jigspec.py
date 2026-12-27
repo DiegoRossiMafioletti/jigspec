@@ -2112,5 +2112,227 @@ components:
     assert bench_data["runtime_scaffold_lines"] > 100
 
 
+def test_v06_mcp_server_stdio_end_to_end(tmp_path: Path) -> None:
+    """Verify `jigspec mcp` JSON-RPC 2.0 stdio server end-to-end across all core tools."""
+    import json
+    import subprocess
+    import sys
+
+    proj = tmp_path / "mcp_app"
+    (proj / "specs").mkdir(parents=True)
+    sp = proj / "specs" / "notes.spec.yaml"
+    sp.write_text(
+        """module: notes
+version: 1
+target: python-domain
+
+entities:
+  - name: Note
+    persisted: false
+    fields:
+      - name: text
+        type: str
+
+routes:
+  - name: echo_note
+    method: CALL
+    input:
+      - name: text
+        type: str
+    output: Note
+""",
+        encoding="utf-8",
+    )
+
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2025-03-26", "clientInfo": {"name": "pytest"}},
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {"name": "jigspec_build", "arguments": {"spec_path": str(sp)}},
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "jigspec_verify",
+                "arguments": {
+                    "spec_path": str(REPO_ROOT / "examples/python-domain/specs/shipping.spec.yaml")
+                },
+            },
+        },
+        {
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": {
+                "name": "jigspec_check",
+                "arguments": {"target_path": str(REPO_ROOT / "examples")},
+            },
+        },
+    ]
+
+    jigspec_bin = str(Path(sys.executable).parent / "jigspec")
+    proc = subprocess.run(
+        [jigspec_bin, "mcp"],
+        input="\n".join(json.dumps(r) for r in requests) + "\n",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    responses = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+    by_id = {r["id"]: r for r in responses}
+
+    assert by_id[1]["result"]["serverInfo"]["name"] == "jigspec"
+    assert by_id[2]["result"] == {}
+    tool_names = {t["name"] for t in by_id[3]["result"]["tools"]}
+    assert {
+        "jigspec_build",
+        "jigspec_verify",
+        "jigspec_check",
+        "jigspec_scaffold_runtime",
+        "jigspec_from_openapi",
+        "jigspec_eject",
+    } <= tool_names
+
+    assert by_id[4]["result"]["isError"] is False
+    build_payload = json.loads(by_id[4]["result"]["content"][0]["text"])
+    assert build_payload["ok"] is True
+    assert build_payload["created_stub"] is True
+    assert (proj / "backend" / "handlers" / "notes.py").is_file()
+
+    assert by_id[5]["result"]["isError"] is False
+    verify_payload = json.loads(by_id[5]["result"]["content"][0]["text"])
+    assert verify_payload["ok"] is True
+    assert verify_payload["stage"] == "passed"
+
+    from typing import cast
+
+    assert by_id[6]["result"]["isError"] is False
+    check_payload: object = json.loads(by_id[6]["result"]["content"][0]["text"])
+    assert isinstance(check_payload, list)
+    for item_obj in cast(list[dict[str, object]], check_payload):
+        assert item_obj["ok"] is True
+
+
+def test_v06_guard_hook_and_install_agent(tmp_path: Path) -> None:
+    """Verify Antigravity + Claude PreToolUse guard hook and non-destructive `install-agent`."""
+    import json
+    import subprocess
+    import sys
+
+    from jigspec.agent_install import evaluate_guard_hook, install_agent_integration
+
+    # 1. Antigravity PreToolUse guard denies generated/ and allows handlers/ & specs/
+    deny_ag = evaluate_guard_hook(
+        json.dumps(
+            {
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {"Path": "/repo/backend/generated/orders/route.py"},
+                }
+            }
+        ),
+        fmt="antigravity",
+    )
+    assert deny_ag["decision"] == "deny"
+
+    deny_ts = evaluate_guard_hook(
+        json.dumps(
+            {
+                "toolCall": {
+                    "name": "write_file",
+                    "args": {"Path": "/repo/frontend/src/generated/api/orders.ts"},
+                }
+            }
+        ),
+        fmt="antigravity",
+    )
+    assert deny_ts["decision"] == "deny"
+
+    allow_ag = evaluate_guard_hook(
+        json.dumps(
+            {
+                "toolCall": {
+                    "name": "edit_file",
+                    "args": {"Path": "/repo/backend/handlers/orders.py"},
+                }
+            }
+        ),
+        fmt="antigravity",
+    )
+    assert allow_ag["decision"] == "allow"
+
+    # 2. Claude Code PreToolUse guard denies generated/ and allows handlers/
+    deny_cl = evaluate_guard_hook(
+        json.dumps({"tool_input": {"file_path": "/repo/sdk/generated/shipments_client.py"}}),
+        fmt="claude",
+    )
+    assert deny_cl["hookSpecificOutput"]["permissionDecision"] == "deny"  # type: ignore[index]
+
+    allow_cl = evaluate_guard_hook(
+        json.dumps({"tool_input": {"file_path": "/repo/specs/orders.spec.yaml"}}),
+        fmt="claude",
+    )
+    assert allow_cl == {}
+
+    # 3. Real CLI `jigspec guard-hook --format antigravity` over stdin/stdout
+    jigspec_bin = str(Path(sys.executable).parent / "jigspec")
+    hook_proc = subprocess.run(
+        [jigspec_bin, "guard-hook", "--format", "antigravity"],
+        input=json.dumps({"toolCall": {"args": {"Path": "backend/generated/x/schema.py"}}}),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert hook_proc.returncode == 0
+    assert json.loads(hook_proc.stdout)["decision"] == "deny"
+
+    # 4. Non-destructive `install-agent --agent all --with-mcp` preserves existing configs
+    proj = tmp_path / "agent_proj"
+    (proj / ".agents").mkdir(parents=True)
+    (proj / ".claude").mkdir(parents=True)
+    (proj / ".agents" / "hooks.json").write_text(
+        json.dumps({"existing-hook": {"PreToolUse": []}}),
+        encoding="utf-8",
+    )
+    (proj / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"other": {"command": "other-mcp"}}}),
+        encoding="utf-8",
+    )
+
+    res = install_agent_integration(proj, agent="all", with_mcp=True)
+    assert res.written
+    assert (proj / ".agents" / "skills" / "jigspec" / "SKILL.md").is_file()
+    assert (proj / ".claude" / "skills" / "jigspec" / "SKILL.md").is_file()
+    assert (proj / "AGENTS.md").is_file()
+    assert (proj / "CLAUDE.md").is_file()
+
+    hooks_data = json.loads((proj / ".agents" / "hooks.json").read_text(encoding="utf-8"))
+    assert "existing-hook" in hooks_data
+    assert "jigspec-generated-guard" in hooks_data
+
+    claude_settings = json.loads((proj / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert claude_settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == (
+        "jigspec guard-hook --format claude"
+    )
+
+    mcp_data = json.loads((proj / ".mcp.json").read_text(encoding="utf-8"))
+    assert "other" in mcp_data["mcpServers"]
+    assert mcp_data["mcpServers"]["jigspec"] == {"command": "jigspec", "args": ["mcp"]}
+
+
+
 
 
