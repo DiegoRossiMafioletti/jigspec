@@ -1,0 +1,9 @@
+<!-- AUTO-GENERATED — DO NOT EDIT (jigspec-spec-sha256: d2c8bcfadbbf4ff7b1042ade8aff2688ab6b1fa6d9db538b940699130210ef73) -->
+<section id="tasks-list">
+{% if error %}  <p role="alert">{{ error }}</p>
+{% endif %}  <ul>
+{% for item in items %}    <li>
+      <span>id: {{ item.id }}</span> |       <span>title: {{ item.title }}</span> |       <span>priority: {{ item.priority }}</span> |       <span>status: {{ item.status }}</span>    </li>
+{% else %}    <li>No tasks yet.</li>
+{% endfor %}  </ul>
+</section>

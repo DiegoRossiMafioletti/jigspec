@@ -1,0 +1,13 @@
+{
+  "module": "shipping",
+  "target": "python-domain",
+  "spec_sha256": "c235dbd700bfd96d1970b6bc8dc1ca4a18cbc61fa4981ce3459a1828e3960f5c",
+  "files": [
+    "backend/generated/__init__.py",
+    "backend/generated/shipping/__init__.py",
+    "backend/generated/shipping/schema.py",
+    "backend/generated/shipping/contract.py",
+    "backend/generated/shipping/test_prop.py",
+    "backend/generated/shipping/service.py"
+  ]
+}

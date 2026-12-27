@@ -1,0 +1,52 @@
+# AUTO-GENERATED — DO NOT EDIT
+# jigspec-spec-sha256: {{ spec_sha256 }}
+"""Pure-Python domain service facade for module `{{ module }}` (no HTTP/ORM required)."""
+
+from __future__ import annotations
+
+{% set contract_imports = ["Fake" ~ module_pascal ~ "Effects"] %}
+{% for route in routes %}
+{% set _ = contract_imports.append((route.name | pascal) ~ "Effects") %}
+{% endfor %}
+from generated.{{ module }}.contract import (
+{% for name in contract_imports | sort %}
+    {{ name }},
+{% endfor %}
+)
+{% set schema_imports = [] %}
+{% for entity in entities %}
+{% if (entity.name ~ "Schema") not in schema_imports %}{% set _ = schema_imports.append(entity.name ~ "Schema") %}{% endif %}
+{% endfor %}
+{% for route in routes %}
+{% if route.input %}{% set _ = schema_imports.append((route.name | pascal) ~ "Input") %}{% endif %}
+{% endfor %}
+from generated.{{ module }}.schema import (
+{% for name in schema_imports | sort %}
+    {{ name }},
+{% endfor %}
+)
+from handlers.{{ module }} import (
+{% for route in routes %}
+    handle_{{ route.name }},
+{% endfor %}
+)
+{% for route in routes %}
+{% set ret_type = ("list[" ~ route.output ~ "Schema]") if route.output_many else (route.output ~ "Schema") %}
+
+
+def run_{{ route.name }}(
+{% if route.input %}
+    payload: {{ route.name | pascal }}Input,
+{% endif %}
+    effects: {{ route.name | pascal }}Effects | None = None,
+) -> {{ ret_type }}:
+    """Execute domain operation `{{ route.name }}` against validated schemas and effects."""
+    active_effects: {{ route.name | pascal }}Effects = (
+        effects if effects is not None else Fake{{ module_pascal }}Effects()
+    )
+{% if route.input %}
+    return handle_{{ route.name }}(payload, active_effects)
+{% else %}
+    return handle_{{ route.name }}(active_effects)
+{% endif %}
+{% endfor %}

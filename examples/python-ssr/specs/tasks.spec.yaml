@@ -1,0 +1,94 @@
+module: tasks
+version: 1
+target: python-ssr
+
+paths:
+  backend: backend
+
+entities:
+  - name: Task
+    table: tasks
+    fields:
+      - name: id
+        type: uuid
+        primary_key: true
+        generated: true
+      - name: title
+        type: str
+        min_length: 1
+        max_length: 120
+      - name: priority
+        type: enum
+        values: [low, medium, high]
+        default: medium
+      - name: status
+        type: enum
+        values: [open, done]
+        default: open
+
+routes:
+  - name: create_task
+    method: POST
+    path: /tasks
+    status_code: 201
+    summary: Create a new task
+    input:
+      - name: title
+        type: str
+        min_length: 1
+        max_length: 120
+      - name: priority
+        type: enum
+        values: [low, medium, high]
+    output: Task
+    effects:
+      - db.tx
+
+  - name: list_tasks
+    method: GET
+    path: /tasks
+    status_code: 200
+    summary: List all tasks
+    output: Task
+    output_many: true
+    effects:
+      - db.read
+
+invariants:
+  - name: task_initial_status_open
+    route: create_task
+    description: Newly created tasks must start with open status
+    check:
+      kind: field_eq
+      field: status
+      value: open
+
+  - name: task_title_preserved
+    route: create_task
+    description: Created task must preserve the requested title
+    check:
+      kind: field_matches_input
+      field: title
+      input_field: title
+
+  - name: task_priority_preserved
+    route: create_task
+    description: Created task must preserve the requested priority
+    check:
+      kind: field_matches_input
+      field: priority
+      input_field: priority
+
+  - name: task_id_non_empty
+    route: create_task
+    description: Created task must have a generated non-empty id
+    check:
+      kind: field_non_empty
+      field: id
+
+  - name: task_persisted
+    route: create_task
+    description: Created task must be persisted through the db.tx effect
+    check:
+      kind: effect_persisted
+      entity: Task

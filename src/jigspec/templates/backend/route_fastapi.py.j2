@@ -1,0 +1,69 @@
+# AUTO-GENERATED — DO NOT EDIT
+# jigspec-spec-sha256: {{ spec_sha256 }}
+"""FastAPI router with automatic transaction lifecycle for module `{{ module }}`."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends
+
+from generated.{{ module }}.contract import {{ module_pascal }}Effects
+{% set schema_names = [] %}
+{% for entity in entities %}
+{% if (entity.name ~ "Schema") not in schema_names %}{% set _ = schema_names.append(entity.name ~ "Schema") %}{% endif %}
+{% endfor %}
+{% for route in routes %}
+{% if route.input %}{% set _ = schema_names.append((route.name | pascal) ~ "Input") %}{% endif %}
+{% endfor %}
+from generated.{{ module }}.schema import (
+{% for name in schema_names | sort %}
+    {{ name }},
+{% endfor %}
+)
+from handlers.{{ module }} import (
+{% for route in routes %}
+    handle_{{ route.name }},
+{% endfor %}
+)
+from runtime.effects import get_{{ module }}_effects
+
+router = APIRouter(tags=["{{ module }}"])
+{% for route in routes %}
+{% set ret_type = ("list[" ~ route.output ~ "Schema]") if route.output_many else (route.output ~ "Schema") %}
+
+
+@router.{{ route.method | lower }}(
+    "{{ route.path }}",
+    response_model={{ ret_type }},
+    status_code={{ route.status_code }},
+{% if route.summary %}
+    summary={{ route.summary | tojson }},
+{% endif %}
+)
+def {{ route.name }}_endpoint(
+{% if route.input %}
+    payload: {{ route.name | pascal }}Input,
+{% endif %}
+    effects: Annotated[{{ module_pascal }}Effects, Depends(get_{{ module }}_effects)],
+) -> {{ ret_type }}:
+{% if "db.tx" in route.effects %}
+    try:
+{% if route.input %}
+        result = handle_{{ route.name }}(payload, effects)
+{% else %}
+        result = handle_{{ route.name }}(effects)
+{% endif %}
+        effects.commit()
+        return result
+    except Exception:
+        effects.rollback()
+        raise
+{% else %}
+{% if route.input %}
+    return handle_{{ route.name }}(payload, effects)
+{% else %}
+    return handle_{{ route.name }}(effects)
+{% endif %}
+{% endif %}
+{% endfor %}

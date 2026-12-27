@@ -1,0 +1,129 @@
+# AUTO-GENERATED — DO NOT EDIT
+# jigspec-spec-sha256: {{ spec_sha256 }}
+"""Effect Protocols and in-memory Fakes for module `{{ module }}`."""
+
+from __future__ import annotations
+
+{% if "evt.publish" in all_effects %}
+from dataclasses import dataclass
+{% endif %}
+from typing import Protocol
+{% if "db.tx" in all_effects or "db.read" in all_effects %}
+
+from generated.{{ module }}.schema import (
+{% for entity in entities %}
+    {{ entity.name }}Schema,
+{% endfor %}
+)
+{% endif %}
+{% if "evt.publish" in all_effects %}
+
+
+@dataclass(frozen=True)
+class PublishedEvent:
+    """Event emitted via `evt.publish` effect."""
+
+    topic: str
+    payload: dict[str, object]
+{% endif %}
+{% for route in routes %}
+
+
+class {{ route.name | pascal }}Effects(Protocol):
+    """Permitted side-effects for `{{ route.method }} {{ route.path }}`."""
+
+{% if "db.tx" in route.effects %}
+{% for entity in entities %}
+    def save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
+
+    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]: ...
+{% endfor %}
+    def commit(self) -> None: ...
+
+    def rollback(self) -> None: ...
+{% elif "db.read" in route.effects %}
+{% for entity in entities %}
+    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]: ...
+{% endfor %}
+{% endif %}
+{% if "evt.publish" in route.effects %}
+    def publish_event(self, topic: str, payload: dict[str, object]) -> None: ...
+{% endif %}
+{% if not route.effects %}
+    pass
+{% endif %}
+{% endfor %}
+
+
+class {{ module_pascal }}Effects(Protocol):
+    """Combined runtime effects Protocol for module `{{ module }}`."""
+
+{% if "db.tx" in all_effects %}
+{% for entity in entities %}
+    def save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
+
+    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]: ...
+{% endfor %}
+    def commit(self) -> None: ...
+
+    def rollback(self) -> None: ...
+{% elif "db.read" in all_effects %}
+{% for entity in entities %}
+    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]: ...
+{% endfor %}
+{% endif %}
+{% if "evt.publish" in all_effects %}
+    def publish_event(self, topic: str, payload: dict[str, object]) -> None: ...
+{% endif %}
+{% if not all_effects %}
+    pass
+{% endif %}
+
+
+class Fake{{ module_pascal }}Effects:
+    """In-memory deterministic fake implementing `{{ module_pascal }}Effects` for testing."""
+
+    def __init__(self) -> None:
+{% if "db.tx" in all_effects or "db.read" in all_effects %}
+{% for entity in entities %}
+        self.saved_{{ entity.name | snake }}s: list[{{ entity.name }}Schema] = []
+{% endfor %}
+{% endif %}
+{% if "db.tx" in all_effects %}
+        self.committed: bool = False
+        self.rolled_back: bool = False
+{% endif %}
+{% if "evt.publish" in all_effects %}
+        self.published_events: list[PublishedEvent] = []
+{% endif %}
+{% if not all_effects %}
+        pass
+{% endif %}
+{% if "db.tx" in all_effects %}
+{% for entity in entities %}
+
+    def save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema:
+        self.saved_{{ entity.name | snake }}s.append(item)
+        return item
+
+    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]:
+        return list(self.saved_{{ entity.name | snake }}s)
+{% endfor %}
+
+    def commit(self) -> None:
+        self.committed = True
+
+    def rollback(self) -> None:
+        self.rolled_back = True
+{% elif "db.read" in all_effects %}
+{% for entity in entities %}
+
+    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]:
+        return list(self.saved_{{ entity.name | snake }}s)
+{% endfor %}
+{% endif %}
+{% if "evt.publish" in all_effects %}
+
+    def publish_event(self, topic: str, payload: dict[str, object]) -> None:
+        self.published_events.append(PublishedEvent(topic=topic, payload=payload))
+{% endif %}

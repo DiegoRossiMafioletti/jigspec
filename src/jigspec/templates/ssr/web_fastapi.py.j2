@@ -1,0 +1,132 @@
+# AUTO-GENERATED — DO NOT EDIT
+# jigspec-spec-sha256: {{ spec_sha256 }}
+"""FastAPI SSR + HTMX HTML router for module `{{ module }}` (100% Python, zero Node)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import parse_qs
+
+from fastapi import APIRouter, Depends, Request, Response
+from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.templating import Jinja2Templates
+from pydantic import ValidationError
+
+from generated.{{ module }}.contract import {{ module_pascal }}Effects
+{% if create_route and create_route.input %}
+from generated.{{ module }}.schema import {{ create_route.name | pascal }}Input
+{% endif %}
+from handlers.{{ module }} import (
+{% set handler_names = [] %}
+{% if create_route %}{% set _ = handler_names.append("handle_" ~ create_route.name) %}{% endif %}
+{% if list_route %}{% set _ = handler_names.append("handle_" ~ list_route.name) %}{% endif %}
+{% for name in handler_names | sort %}
+    {{ name }},
+{% endfor %}
+)
+from runtime.effects import get_{{ module }}_effects
+
+_TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
+# Starlette Jinja2Templates enables HTML autoescaping by default for .html templates.
+templates = Jinja2Templates(directory=str(_TEMPLATES_DIR))
+
+web_router = APIRouter(tags=["{{ module }}-ssr"])
+
+
+@web_router.get("/", response_class=HTMLResponse)
+def {{ module }}_page(
+    request: Request,
+    effects: Annotated[{{ module_pascal }}Effects, Depends(get_{{ module }}_effects)],
+) -> HTMLResponse:
+    """Render the full SSR HTML page for `{{ module }}`."""
+{% if list_route %}
+    items = handle_{{ list_route.name }}(effects)
+{% else %}
+    items: list[object] = []
+{% endif %}
+    return templates.TemplateResponse(
+        request=request,
+        name="index.html",
+        context={"items": items, "error": None},
+    )
+
+
+@web_router.get("/web/{{ module }}/list", response_class=HTMLResponse)
+def {{ module }}_list_partial(
+    request: Request,
+    effects: Annotated[{{ module_pascal }}Effects, Depends(get_{{ module }}_effects)],
+) -> HTMLResponse:
+    """Render only the items list partial (HTMX fragment)."""
+{% if list_route %}
+    items = handle_{{ list_route.name }}(effects)
+{% else %}
+    items: list[object] = []
+{% endif %}
+    return templates.TemplateResponse(
+        request=request,
+        name="_list.html",
+        context={"items": items, "error": None},
+    )
+{% if create_route %}
+
+
+@web_router.post("/web/{{ module }}", response_model=None)
+async def {{ module }}_create_form(
+    request: Request,
+    effects: Annotated[{{ module_pascal }}Effects, Depends(get_{{ module }}_effects)],
+) -> Response:
+    """Handle HTML form / HTMX submission with Pydantic validation and tx lifecycle."""
+    # TODO(security): Enforce CSRF synchronizer/double-submit token validation when cookie auth
+    # is enabled on this SSR endpoint.
+    raw_body = (await request.body()).decode("utf-8", errors="strict")
+    parsed = {key: vals[0] for key, vals in parse_qs(raw_body, keep_blank_values=True).items()}
+    is_htmx = request.headers.get("HX-Request") == "true"
+
+    try:
+{% if create_route.input %}
+        payload = {{ create_route.name | pascal }}Input.model_validate(parsed)
+        handle_{{ create_route.name }}(payload, effects)
+{% else %}
+        handle_{{ create_route.name }}(effects)
+{% endif %}
+{% if "db.tx" in create_route.effects %}
+        effects.commit()
+{% endif %}
+    except ValidationError:
+{% if "db.tx" in create_route.effects %}
+        effects.rollback()
+{% endif %}
+{% if list_route %}
+        items = handle_{{ list_route.name }}(effects)
+{% else %}
+        items: list[object] = []
+{% endif %}
+        template_name = "_list.html" if is_htmx else "index.html"
+        return templates.TemplateResponse(
+            request=request,
+            name=template_name,
+            context={"items": items, "error": "Invalid input values."},
+            status_code=422,
+        )
+    except Exception:
+{% if "db.tx" in create_route.effects %}
+        effects.rollback()
+{% endif %}
+        raise
+
+    if is_htmx:
+{% if list_route %}
+        items = handle_{{ list_route.name }}(effects)
+{% else %}
+        items = []
+{% endif %}
+        return templates.TemplateResponse(
+            request=request,
+            name="_list.html",
+            context={"items": items, "error": None},
+            status_code=201,
+        )
+
+    return RedirectResponse(url="/", status_code=303)
+{% endif %}

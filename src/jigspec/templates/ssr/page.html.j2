@@ -1,0 +1,55 @@
+<!-- AUTO-GENERATED — DO NOT EDIT (jigspec-spec-sha256: {{ spec_sha256 }}) -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>jigspec SSR — {{ module_pascal }}</title>
+    <!-- Optional progressive enhancement: serve htmx.min.js from your own /static/ origin -->
+  </head>
+  <body>
+    <main>
+      <h1>jigspec {{ module_pascal }} (Python SSR + HTMX)</h1>
+{% if create_route and create_route.input %}
+      <form
+        method="post"
+        action="/web/{{ module }}"
+        hx-post="/web/{{ module }}"
+        hx-target="#{{ module }}-list"
+        hx-swap="outerHTML"
+      >
+{% for field in create_route.input %}
+        <label for="field-{{ field.name }}">{{ field.name }}</label>
+{% if field.type == "enum" %}
+        <select id="field-{{ field.name }}" name="{{ field.name }}" required>
+{% for val in field.values %}
+          <option value="{{ val }}">{{ val }}</option>
+{% endfor %}
+        </select>
+{% elif field.type in ("int", "float", "decimal") %}
+        <input
+          id="field-{{ field.name }}"
+          name="{{ field.name }}"
+          type="number"
+          step="{{ '1' if field.type == 'int' else '0.01' }}"
+          required
+        />
+{% else %}
+        <input
+          id="field-{{ field.name }}"
+          name="{{ field.name }}"
+          type="text"
+{% if field.max_length %}
+          maxlength="{{ field.max_length }}"
+{% endif %}
+          required
+        />
+{% endif %}
+{% endfor %}
+        <button type="submit">Create {{ primary_entity.name }}</button>
+      </form>
+{% endif %}
+      {% raw %}{% include "_list.html" %}{% endraw %}
+    </main>
+  </body>
+</html>

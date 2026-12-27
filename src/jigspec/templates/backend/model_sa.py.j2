@@ -1,0 +1,48 @@
+# AUTO-GENERATED — DO NOT EDIT
+# jigspec-spec-sha256: {{ spec_sha256 }}
+"""SQLAlchemy 2.0 ORM models for module `{{ module }}`."""
+
+from __future__ import annotations
+
+{% if needs_datetime %}
+from datetime import datetime
+{% endif %}
+{% if needs_decimal %}
+from decimal import Decimal
+{% endif %}
+{% if needs_datetime or needs_decimal %}
+
+{% endif %}
+{% set sa_imports = [] %}
+{% for entity in entities %}
+{% for field in entity.fields %}
+{% if field.type in ("uuid", "str", "enum") and "String" not in sa_imports %}{% set _ = sa_imports.append("String") %}{% endif %}
+{% if field.type == "int" and "Integer" not in sa_imports %}{% set _ = sa_imports.append("Integer") %}{% endif %}
+{% if field.type == "float" and "Float" not in sa_imports %}{% set _ = sa_imports.append("Float") %}{% endif %}
+{% if field.type == "decimal" and "Numeric" not in sa_imports %}{% set _ = sa_imports.append("Numeric") %}{% endif %}
+{% if field.type == "bool" and "Boolean" not in sa_imports %}{% set _ = sa_imports.append("Boolean") %}{% endif %}
+{% if field.type == "datetime" and "DateTime" not in sa_imports %}{% set _ = sa_imports.append("DateTime") %}{% endif %}
+{% endfor %}
+{% endfor %}
+from sqlalchemy import {{ sa_imports | sort | join(", ") }}
+from sqlalchemy.orm import Mapped, mapped_column
+
+from runtime.db import Base
+{% for entity in entities %}
+
+
+class {{ entity.name }}Model(Base):
+    """ORM model mapped to table `{{ entity.table }}`."""
+
+    __tablename__ = "{{ entity.table }}"
+
+{% for field in entity.fields %}
+{% set col_args = [sa_column_type(field)] %}
+{% if field.primary_key %}{% set _ = col_args.append("primary_key=True") %}{% endif %}
+{% if not field.primary_key %}{% set _ = col_args.append("nullable=" ~ ("False" if field.required else "True")) %}{% endif %}
+{% if field.default is not none %}{% set _ = col_args.append("default=" ~ (field.default | tojson)) %}{% endif %}
+{% set py_t = "str" if field.type == "enum" else py_type(field) %}
+{% if not field.required and not field.primary_key %}{% set py_t = py_t ~ " | None" %}{% endif %}
+    {{ field.name }}: Mapped[{{ py_t }}] = mapped_column({{ col_args | join(", ") }})
+{% endfor %}
+{% endfor %}

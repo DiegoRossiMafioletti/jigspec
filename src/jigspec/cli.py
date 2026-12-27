@@ -1,0 +1,261 @@
+"""Typer CLI entrypoint for jigspec (`build`, `verify`, `eject`)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from pydantic import ValidationError
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from jigspec.codegen import (
+    eject_module,
+    generate_code,
+    render_handler_stub,
+)
+from jigspec.llm_runner import LLMConfig, generate_handler_with_llm
+from jigspec.spec_schema import load_spec, resolve_project_root
+from jigspec.verifier import verify_module
+
+app = typer.Typer(
+    name="jigspec",
+    help="Contract-driven meta-framework separating deterministic codegen from an LLM sandbox.",
+    no_args_is_help=True,
+)
+console = Console()
+
+
+@app.command("build")
+def build_cmd(
+    spec_path: Annotated[
+        Path,
+        typer.Argument(help="Path to the `.spec.yaml` contract file."),
+    ],
+    max_retries: Annotated[
+        int,
+        typer.Option(
+            "--max-retries",
+            min=0,
+            max=10,
+            help="Maximum LLM repair iterations when verification fails.",
+        ),
+    ] = 3,
+    dry_run: Annotated[
+        bool,
+        typer.Option(
+            "--dry-run",
+            help="Validate spec and preview files without writing or running verification.",
+        ),
+    ] = False,
+    no_llm: Annotated[
+        bool,
+        typer.Option(
+            "--no-llm",
+            help="Skip LLM generation; create a typed stub in handlers/ if missing.",
+        ),
+    ] = False,
+    templates_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--templates-dir",
+            help="Optional directory with custom `.j2` template overrides.",
+        ),
+    ] = None,
+) -> None:
+    """Validate spec, generate deterministic code, synthesize/verify handler in a closed loop."""
+    try:
+        spec, spec_sha256 = load_spec(spec_path)
+    except (FileNotFoundError, ValueError, ValidationError) as exc:
+        console.print(f"[bold red]Spec error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    try:
+        cg = generate_code(spec, spec_path, dry_run=dry_run, templates_dir=templates_dir)
+    except (FileNotFoundError, RuntimeError, ValueError) as exc:
+        console.print(f"[bold red]Codegen error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    needs_handler_work = (not cg.handler_exists) or cg.spec_changed
+    llm_config = None if no_llm else LLMConfig.from_env()
+
+    if dry_run:
+        table = Table(title=f"jigspec build --dry-run ({spec.module})")
+        table.add_column("Target")
+        table.add_column("Status")
+        for path in cg.written_files:
+            table.add_row(str(path.relative_to(cg.project_root)), "would generate")
+        action = (
+            "would call LLM"
+            if (needs_handler_work and llm_config is not None)
+            else ("would create stub (--no-llm)" if not cg.handler_exists else "up to date")
+        )
+        table.add_row(str(cg.handler_path.relative_to(cg.project_root)), action)
+        console.print(table)
+        console.print(f"[dim]spec-sha256: {spec_sha256}[/dim]")
+        return
+
+    console.print(
+        f"[bold green]Generated[/bold green] {len(cg.written_files)} deterministic files for "
+        f"[cyan]{spec.module}[/cyan] ([magenta]{spec.target}[/magenta], "
+        f"[dim]sha256: {spec_sha256[:12]}[/dim])"
+    )
+
+    # Handler synthesis stage (only when missing or spec hash changed)
+    if needs_handler_work:
+        if no_llm:
+            if not cg.handler_exists:
+                cg.handler_path.parent.mkdir(parents=True, exist_ok=True)
+                cg.handler_path.write_text(
+                    render_handler_stub(spec, spec_sha256), encoding="utf-8"
+                )
+                console.print(
+                    f"[yellow]Created handler stub (--no-llm):[/yellow] "
+                    f"{cg.handler_path.relative_to(cg.project_root)}"
+                )
+            else:
+                console.print(
+                    "[yellow]Spec changed; skipping LLM regeneration (--no-llm).[/yellow]"
+                )
+        elif llm_config is not None:
+            console.print(
+                f"[cyan]Invoking LLM[/cyan] ({llm_config.model}) for "
+                f"{cg.handler_path.relative_to(cg.project_root)}..."
+            )
+            generate_handler_with_llm(
+                config=llm_config,
+                spec=spec,
+                spec_sha256=spec_sha256,
+                generated_dir=cg.generated_dir,
+                handler_path=cg.handler_path,
+            )
+        else:
+            if not cg.handler_exists:
+                cg.handler_path.parent.mkdir(parents=True, exist_ok=True)
+                cg.handler_path.write_text(
+                    render_handler_stub(spec, spec_sha256), encoding="utf-8"
+                )
+                console.print(
+                    "[yellow]No OPENAI_API_KEY or JIGSPEC_LLM_BASE_URL set; "
+                    "created stub handler (use --no-llm to silence this notice).[/yellow]"
+                )
+            else:
+                console.print(
+                    "[yellow]No LLM configured; verifying existing handler as-is.[/yellow]"
+                )
+
+    # Closed verification loop (Pyright strict -> Hypothesis pytest)
+    attempt = 0
+    while True:
+        result = verify_module(
+            module=spec.module,
+            backend_root=cg.backend_root,
+            project_root=cg.project_root,
+        )
+        if result.ok:
+            console.print(
+                Panel.fit(
+                    f"[bold green]PASS[/bold green] — Pyright (strict) + Hypothesis passed for "
+                    f"[cyan]{spec.module}[/cyan]",
+                    border_style="green",
+                )
+            )
+            return
+
+        console.print(
+            f"[bold red]Verification failed[/bold red] at stage [yellow]{result.stage}[/yellow] "
+            f"(attempt {attempt + 1}/{max_retries + 1}):"
+        )
+        console.print(result.to_compact_json())
+
+        if llm_config is None or attempt >= max_retries:
+            raise typer.Exit(code=1)
+
+        attempt += 1
+        console.print(
+            f"[cyan]Retrying handler fix with LLM[/cyan] (retry {attempt}/{max_retries})..."
+        )
+        generate_handler_with_llm(
+            config=llm_config,
+            spec=spec,
+            spec_sha256=spec_sha256,
+            generated_dir=cg.generated_dir,
+            handler_path=cg.handler_path,
+            last_verification=result,
+        )
+
+
+@app.command("verify")
+def verify_cmd(
+    spec_path: Annotated[
+        Path,
+        typer.Argument(help="Path to the `.spec.yaml` contract file."),
+    ],
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Always print compact JSON output (even on success).",
+        ),
+    ] = False,
+) -> None:
+    """Run Pyright (strict) + Hypothesis property tests for the module."""
+    try:
+        spec, _ = load_spec(spec_path)
+    except (FileNotFoundError, ValueError, ValidationError) as exc:
+        console.print(f"[bold red]Spec error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    project_root = resolve_project_root(spec_path)
+    backend_root = (project_root / spec.paths.backend).resolve()
+    result = verify_module(
+        module=spec.module,
+        backend_root=backend_root,
+        project_root=project_root,
+    )
+
+    if json_output or not result.ok:
+        # Print clean raw JSON so downstream agents/scripts can parse stdout directly.
+        typer.echo(result.to_compact_json())
+    else:
+        console.print(
+            f"[bold green]PASS[/bold green] — Pyright (strict) + Hypothesis passed for "
+            f"[cyan]{spec.module}[/cyan]"
+        )
+
+    if not result.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command("eject")
+def eject_cmd(
+    module_name: Annotated[
+        str,
+        typer.Argument(help="Module name to eject out of `generated/`."),
+    ],
+    project_dir: Annotated[
+        Path,
+        typer.Option(
+            "--project-dir",
+            help="Project root containing `backend/` and `frontend/`.",
+        ),
+    ] = Path("."),
+) -> None:
+    """Move a module out of `generated/`, remove AUTO-GENERATED headers, and detach from CLI."""
+    try:
+        result = eject_module(module_name, project_dir)
+    except (FileNotFoundError, FileExistsError, ValueError) as exc:
+        console.print(f"[bold red]Eject error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[bold green]Ejected module[/bold green] [cyan]{result.module}[/cyan] "
+        f"-> {result.backend_dest}"
+    )
+    if result.frontend_dest is not None:
+        console.print(f"[bold green]Frontend client moved[/bold green] -> {result.frontend_dest}")
+    if result.sdk_dest is not None:
+        console.print(f"[bold green]Python SDK client moved[/bold green] -> {result.sdk_dest}")
+    console.print(f"Updated {len(result.updated_files)} files and unlinked module from jigspec.")

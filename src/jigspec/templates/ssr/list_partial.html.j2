@@ -1,0 +1,17 @@
+<!-- AUTO-GENERATED — DO NOT EDIT (jigspec-spec-sha256: {{ spec_sha256 }}) -->
+<section id="{{ module }}-list">
+  {% raw %}{% if error %}{% endraw %}
+  <p role="alert">{% raw %}{{ error }}{% endraw %}</p>
+  {% raw %}{% endif %}{% endraw %}
+  <ul>
+    {% raw %}{% for item in items %}{% endraw %}
+    <li>
+{% for field in primary_entity.fields %}
+      <span>{{ field.name }}: {% raw %}{{ item.{% endraw %}{{ field.name }}{% raw %} }}{% endraw %}</span>{% if not loop.last %} | {% endif %}
+{% endfor %}
+    </li>
+    {% raw %}{% else %}{% endraw %}
+    <li>No {{ module }} yet.</li>
+    {% raw %}{% endfor %}{% endraw %}
+  </ul>
+</section>

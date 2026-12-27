@@ -1,0 +1,87 @@
+module: shipping
+version: 1
+target: python-domain
+
+paths:
+  backend: backend
+
+entities:
+  - name: ShippingQuote
+    table: shipping_quotes
+    fields:
+      - name: quote_id
+        type: uuid
+        primary_key: true
+        generated: true
+      - name: base_fee
+        type: decimal
+        gt: 0
+      - name: weight_kg
+        type: decimal
+        ge: 0
+        le: 1000
+      - name: distance_km
+        type: decimal
+        ge: 0
+        le: 10000
+      - name: total_cost
+        type: decimal
+        gt: 0
+
+routes:
+  - name: calculate_shipping
+    method: CALL
+    summary: Compute a deterministic shipping quote from base fee, weight, and distance
+    input:
+      - name: base_fee
+        type: decimal
+        gt: 0
+        le: 10000
+      - name: weight_kg
+        type: decimal
+        ge: 0
+        le: 1000
+      - name: distance_km
+        type: decimal
+        ge: 0
+        le: 10000
+    output: ShippingQuote
+    effects: []
+
+invariants:
+  - name: shipping_total_positive
+    route: calculate_shipping
+    description: Computed shipping cost must be strictly positive
+    check:
+      kind: field_gt
+      field: total_cost
+      value: 0
+
+  - name: shipping_covers_base_fee
+    route: calculate_shipping
+    description: Total shipping cost must never be lower than base fee
+    check:
+      kind: field_gte_input
+      field: total_cost
+      input_field: base_fee
+
+  - name: shipping_two_decimal_places
+    route: calculate_shipping
+    description: Total shipping cost must be quantized to at most 2 decimal places
+    check:
+      kind: field_max_decimal_places
+      field: total_cost
+      places: 2
+
+  - name: quote_id_non_empty
+    route: calculate_shipping
+    description: Quote identifier must be non-empty
+    check:
+      kind: field_non_empty
+      field: quote_id
+
+  - name: shipping_is_idempotent
+    route: calculate_shipping
+    description: Repeated calls with identical inputs must produce identical quotes
+    check:
+      kind: idempotent

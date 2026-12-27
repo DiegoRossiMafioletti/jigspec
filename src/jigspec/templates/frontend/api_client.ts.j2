@@ -1,0 +1,73 @@
+// AUTO-GENERATED — DO NOT EDIT
+// jigspec-spec-sha256: {{ spec_sha256 }}
+
+{% for entity in entities %}
+{% for field in entity.fields %}
+{% if field.type == "enum" %}
+export type {{ entity.name }}{{ field.name | pascal }} = {{ field.values | map("tojson") | join(" | ") }};
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% for entity in entities %}
+
+export interface {{ entity.name }} {
+{% for field in entity.fields %}
+  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field, entity.name) }};
+{% endfor %}
+}
+{% endfor %}
+{% for route in routes %}
+{% if route.input %}
+
+export interface {{ route.name | pascal }}Input {
+{% for field in route.input %}
+  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field) }};
+{% endfor %}
+}
+{% endif %}
+{% endfor %}
+
+export class ApiError extends Error {
+  public readonly status: number;
+  public readonly body: string;
+
+  constructor(status: number, body: string) {
+    super(`API request failed with status ${status}`);
+    this.name = "ApiError";
+    this.status = status;
+    this.body = body;
+  }
+}
+
+const DEFAULT_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
+{% for route in routes %}
+{% set return_ts = (route.output ~ "[]") if route.output_many else route.output %}
+
+export async function {{ route.name | camel }}(
+{% if route.input %}
+  input: {{ route.name | pascal }}Input,
+{% endif %}
+  baseUrl: string = DEFAULT_BASE_URL,
+): Promise<{{ return_ts }}> {
+  const response = await fetch(`${baseUrl}{{ route.path }}`, {
+    method: "{{ route.method }}",
+    headers: {
+      Accept: "application/json",
+{% if route.input %}
+      "Content-Type": "application/json",
+{% endif %}
+    },
+{% if route.input %}
+    body: JSON.stringify(input),
+{% endif %}
+  });
+
+  if (!response.ok) {
+    const errorText = await response.text();
+    throw new ApiError(response.status, errorText);
+  }
+
+  return (await response.json()) as {{ return_ts }};
+}
+{% endfor %}

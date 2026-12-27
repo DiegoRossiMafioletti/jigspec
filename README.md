@@ -1,0 +1,190 @@
+# jigspec
+
+**Stop paying probabilistic LLMs to regenerate deterministic infrastructure.**
+
+<p align="center">
+  <img src="docs/assets/jigspec-overview.svg" alt="jigspec architecture overview: declarative spec splits deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis" width="100%" />
+</p>
+
+`jigspec` is a **contract-driven meta-framework for AI-assisted development**. From a short declarative `.spec.yaml` contract, it deterministically generates your schemas, ORM models, HTTP/SSR routers, clients, capability-scoped effect `Protocol`s, and **Hypothesis** property tests—leaving the LLM with a tiny, strictly typed sandbox (`handlers/`) verified in a closed fail-fast loop (`Pyright --strict` -> `Hypothesis`).
+
+- **Zero runtime overhead:** generated apps have **0 runtime imports** of `jigspec`.
+- **Zero lock-in:** run `jigspec eject <module>` at any time to detach generated files into plain, editable code.
+- **Works with any LLM (or offline):** OpenAI-compatible APIs, local Ollama (`JIGSPEC_LLM_BASE_URL`), or `--no-llm`.
+
+> Read the full architectural rationale, team adoption lifecycle (greenfield vs. existing systems), and Tech Lead template workflow in [**Why `jigspec`?**](docs/WHY_JIGSPEC.md), and the reproducible metrics in [**Benchmarks**](docs/BENCHMARKS.md).
+
+---
+
+## The Problem
+
+Asking LLMs to write entire backend/frontend modules from scratch creates five recurring failure modes:
+
+1. **Architectural drift:** agents import DB sessions inside business logic, skip `rollback()`, or leak side effects into read-only endpoints.
+2. **Layer desynchronization:** ORM models, Pydantic schemas, HTTP routes, and TypeScript/Python clients drift apart over time.
+3. **Token waste & context bloat:** models spend 85%+ of their output regenerating boilerplate instead of focusing on domain rules.
+4. **Silent contract bugs:** single-example unit tests miss `Decimal` rounding leaks, sign inversions, forgotten events, or broken idempotency.
+5. **Noisy retry loops:** multi-kilobyte stack traces burn retry tokens and confuse automated fixes.
+
+Instead of inventing an unproven programming language from scratch (which suffers from low LLM training priors and missing ecosystems), `jigspec` brings **explicit effect contracts, property-based invariants, and machine-readable compiler diagnostics** directly onto mature stacks LLMs already know fluently.
+
+---
+
+## Measured Results (Reproducible)
+
+Measured across all 4 built-in target packs via [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py):
+
+| Metric | Measured Result |
+| :--- | :--- |
+| **LLM Editable Surface Reduction** | **81.5% – 93.6%** (handlers are 21–34 LOC vs. 137–306 generated LOC) |
+| **Surgical Prompt Context Reduction** | **55.0% – 78.1%** fewer tokens vs. full-module context |
+| **Fault-Injection Catch Rate (9 realistic LLM bugs)** | **9 / 9 (100%)** — 3 static/capability via `Pyright`, 6 behavioral via `Hypothesis` |
+| **Error Feedback Compression** | **93.2% average** (`246–359 B` compact JSON vs. `3.0–7.0 KB` raw tool output) |
+| **Deterministic Codegen Speed** | **51 – 79 ms** per module (0 tokens, 0 network calls) |
+| **Runtime Framework Overhead** | **0 imports** of `jigspec` in generated production code |
+
+Reproduce every number locally:
+```bash
+python benchmarks/run_benchmarks.py
+```
+
+---
+
+## 60-Second Proof: Closed-Loop Bug Catch
+
+Given a pure-Python shipping calculator contract ([`shipping.spec.yaml`](examples/python-domain/specs/shipping.spec.yaml)) declaring `Decimal` rounding (`places: 2`), `total_cost >= base_fee`, and `idempotent`:
+
+If an LLM forgets `.quantize(Decimal("0.01"))` or flips a sign in `handlers/shipping.py`, `jigspec verify` fails fast and returns a compact 356-byte JSON payload with the minimal **Hypothesis** counterexample ready for automated repair:
+
+```json
+{
+  "ok": false,
+  "stage": "pytest",
+  "errors": [
+    {
+      "tool": "pytest",
+      "file": "backend/generated/shipping/test_prop.py::test_calculate_shipping_invariants",
+      "message": "AssertionError: Invariant 'shipping_covers_base_fee' violated",
+      "counterexample": "test_calculate_shipping_invariants( base_fee=Decimal('0.02'), weight_kg=Decimal('0.05'), distance_km=Decimal('0.00'), )"
+    }
+  ]
+}
+```
+
+And if a read-only handler (`ListOrdersEffects`) tries to call `effects.save_order(...)`, Gate 1 (`Pyright --strict`) blocks it statically without even launching `pytest`:
+
+```json
+{
+  "ok": false,
+  "stage": "pyright",
+  "errors": [
+    {
+      "tool": "pyright",
+      "file": ".../handlers/orders.py",
+      "line": 38,
+      "rule": "reportAttributeAccessIssue",
+      "message": "Cannot access attribute \"save_order\" for class \"ListOrdersEffects\""
+    }
+  ]
+}
+```
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    SPEC[".spec.yaml\n(Target, Entities, Routes, Effects, Invariants)"] --> CG["codegen.py (Jinja2 + SHA-256)"]
+    CG --> GEN_BE["backend/generated/<mod>/\n(schema, contract, test_prop + target files)"]
+    CG --> GEN_CLIENT["Target client / UI\n(TS fetch | SSR HTML/HTMX | Python SDK | Pure Domain)"]
+    GEN_BE --> LLM["llm_runner.py\n(OpenAI / Ollama)"]
+    LLM --> HANDLER["backend/handlers/<mod>.py\n(LLM Sandbox)"]
+    HANDLER --> VERIFY["verifier.py\n1. Pyright --strict (fail-fast)\n2. Pytest + Hypothesis"]
+    VERIFY -- "Compact error JSON (~93% smaller)" --> LLM
+    VERIFY -- "PASS (exit 0)" --> DONE["Verified production code"]
+```
+
+---
+
+## Built-in Target Packs (`target:` in `.spec.yaml`)
+
+| Target | Generated Stack | Example |
+| :--- | :--- | :--- |
+| `fullstack-react` | FastAPI + SQLAlchemy 2.0 + TypeScript `fetch` client (React/Vite) | [`examples/fullstack-app/`](examples/fullstack-app/) |
+| `python-ssr` | FastAPI + SQLAlchemy 2.0 + Jinja2 SSR & HTMX partials (zero Node) | [`examples/python-ssr/`](examples/python-ssr/) |
+| `python-domain` | Pure Python domain service + `Decimal` & math invariants (zero HTTP/ORM) | [`examples/python-domain/`](examples/python-domain/) |
+| `python-sdk` | FastAPI + SQLAlchemy 2.0 + typed Python `httpx` SDK client | [`examples/python-sdk/`](examples/python-sdk/) |
+
+Override any built-in `.j2` template per project with `--templates-dir <dir>`.
+
+---
+
+## Quickstart
+
+### 1. Install the Python environment (editable mode)
+
+```bash
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install -e .
+```
+
+### 2. Build and verify all 4 target examples (offline `--no-llm` mode)
+
+```bash
+jigspec build examples/fullstack-app/specs/orders.spec.yaml --no-llm
+jigspec build examples/python-ssr/specs/tasks.spec.yaml --no-llm
+jigspec build examples/python-domain/specs/shipping.spec.yaml --no-llm
+jigspec build examples/python-sdk/specs/shipments.spec.yaml --no-llm
+
+# Verify only (compact JSON output for agents/CI)
+jigspec verify examples/python-domain/specs/shipping.spec.yaml --json
+```
+
+### 3. Run with an LLM (OpenAI Cloud or local Ollama)
+
+```bash
+# OpenAI Cloud
+export OPENAI_API_KEY="sk-..."
+export JIGSPEC_LLM_MODEL="gpt-4o-mini"
+jigspec build examples/python-domain/specs/shipping.spec.yaml --max-retries 3
+
+# Local Ollama (OpenAI-compatible endpoint)
+export JIGSPEC_LLM_BASE_URL="http://127.0.0.1:11434/v1"
+export JIGSPEC_LLM_MODEL="qwen2.5-coder:7b"
+jigspec build examples/python-domain/specs/shipping.spec.yaml --max-retries 3
+```
+
+### 4. Override templates or eject a module
+
+```bash
+# Override any .j2 template without modifying jigspec
+jigspec build examples/python-domain/specs/shipping.spec.yaml --no-llm --templates-dir ./my-templates
+
+# Escape hatch: detach generated files into plain editable source code
+jigspec eject orders --project-dir examples/fullstack-app
+```
+
+---
+
+## When NOT to Use `jigspec`
+
+`jigspec` is intentionally scoped to the **80% of contract-driven modules** (APIs, SSR CRUD/workflows, pure domain calculators, typed internal SDKs). It is **not** meant for:
+- Highly bespoke SQL queries with multi-level CTEs or custom DB extensions.
+- Complex imperative branching encoded inside YAML (`.spec.yaml` stays strictly declarative).
+- Streaming protocols or low-level stateful infrastructure.
+
+When a module outgrows declarative contracts, run `jigspec eject <module>` and continue in plain Python/TypeScript with zero friction.
+
+---
+
+## Quality Gates & Benchmarks
+
+```bash
+pyright
+ruff check src tests benchmarks examples/fullstack-app/backend examples/python-ssr/backend examples/python-domain/backend examples/python-sdk/backend examples/python-sdk/sdk
+pytest
+python benchmarks/run_benchmarks.py
+npm --prefix examples/fullstack-app/frontend run build
+```

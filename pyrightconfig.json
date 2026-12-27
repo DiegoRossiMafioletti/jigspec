@@ -1,0 +1,53 @@
+{
+  "pythonVersion": "3.12",
+  "typeCheckingMode": "strict",
+  "include": [
+    "src",
+    "tests",
+    "benchmarks",
+    "examples/fullstack-app/backend",
+    "examples/python-ssr/backend",
+    "examples/python-domain/backend",
+    "examples/python-sdk/backend",
+    "examples/python-sdk/sdk"
+  ],
+  "exclude": [
+    "**/__pycache__",
+    "**/.venv",
+    "**/node_modules"
+  ],
+  "executionEnvironments": [
+    {
+      "root": "examples/fullstack-app/backend",
+      "extraPaths": ["examples/fullstack-app/backend"]
+    },
+    {
+      "root": "examples/python-ssr/backend",
+      "extraPaths": ["examples/python-ssr/backend"]
+    },
+    {
+      "root": "examples/python-domain/backend",
+      "extraPaths": ["examples/python-domain/backend"]
+    },
+    {
+      "root": "examples/python-sdk/backend",
+      "extraPaths": ["examples/python-sdk/backend"]
+    },
+    {
+      "root": "examples/python-sdk/sdk",
+      "extraPaths": ["examples/python-sdk/sdk"]
+    },
+    {
+      "root": "benchmarks",
+      "extraPaths": ["src"]
+    },
+    {
+      "root": "tests",
+      "extraPaths": ["src"]
+    },
+    {
+      "root": "src",
+      "extraPaths": ["src"]
+    }
+  ]
+}

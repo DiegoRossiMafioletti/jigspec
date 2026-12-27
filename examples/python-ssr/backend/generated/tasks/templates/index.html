@@ -1,0 +1,38 @@
+<!-- AUTO-GENERATED — DO NOT EDIT (jigspec-spec-sha256: d2c8bcfadbbf4ff7b1042ade8aff2688ab6b1fa6d9db538b940699130210ef73) -->
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>jigspec SSR — Tasks</title>
+    <!-- Optional progressive enhancement: serve htmx.min.js from your own /static/ origin -->
+  </head>
+  <body>
+    <main>
+      <h1>jigspec Tasks (Python SSR + HTMX)</h1>
+      <form
+        method="post"
+        action="/web/tasks"
+        hx-post="/web/tasks"
+        hx-target="#tasks-list"
+        hx-swap="outerHTML"
+      >
+        <label for="field-title">title</label>
+        <input
+          id="field-title"
+          name="title"
+          type="text"
+          maxlength="120"
+          required
+        />
+        <label for="field-priority">priority</label>
+        <select id="field-priority" name="priority" required>
+          <option value="low">low</option>
+          <option value="medium">medium</option>
+          <option value="high">high</option>
+        </select>
+        <button type="submit">Create Task</button>
+      </form>
+{% include "_list.html" %}    </main>
+  </body>
+</html>

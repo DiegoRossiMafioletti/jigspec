@@ -1,0 +1,141 @@
+# AUTO-GENERATED — DO NOT EDIT
+# jigspec-spec-sha256: {{ spec_sha256 }}
+"""Typed Python HTTPX SDK client generated for module `{{ module }}`."""
+
+from __future__ import annotations
+
+{% if needs_datetime %}
+from datetime import datetime
+{% endif %}
+{% if needs_decimal %}
+from decimal import Decimal
+{% endif %}
+from types import TracebackType
+{% if needs_literal %}
+from typing import Literal, Self
+{% else %}
+from typing import Self
+{% endif %}
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field{% if routes | selectattr("output_many") | list %}, TypeAdapter{% endif %}
+
+{% for entity in entities %}
+{% for field in entity.fields %}
+{% if field.type == "enum" %}
+
+{{ entity.name }}{{ field.name | pascal }} = Literal[{{ field.values | map("tojson") | join(", ") }}]
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% for entity in entities %}
+
+
+class {{ entity.name }}DTO(BaseModel):
+    """Response DTO for `{{ entity.name }}`."""
+
+    model_config = ConfigDict(extra="ignore")
+
+{% for field in entity.fields %}
+{% set field_args = pydantic_field_args(field) %}
+{% set field_t = py_type(field, entity.name) %}
+{% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
+{% if field_args %}
+    {{ field.name }}: {{ field_t }} = Field({{ field_args }})
+{% elif not field.required %}
+    {{ field.name }}: {{ field_t }} = None
+{% else %}
+    {{ field.name }}: {{ field_t }}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% for route in routes %}
+{% if route.input %}
+
+
+class {{ route.name | pascal }}Request(BaseModel):
+    """Request payload for `{{ route.method }} {{ route.path }}`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+{% for field in route.input %}
+{% set field_args = pydantic_field_args(field) %}
+{% set field_t = py_type(field) %}
+{% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
+{% if field_args %}
+    {{ field.name }}: {{ field_t }} = Field({{ field_args }})
+{% elif not field.required %}
+    {{ field.name }}: {{ field_t }} = None
+{% else %}
+    {{ field.name }}: {{ field_t }}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endfor %}
+
+
+class ApiError(RuntimeError):
+    """Raised when the remote service returns a non-2xx HTTP status."""
+
+    def __init__(self, status_code: int, body: str) -> None:
+        super().__init__(f"API request failed with status {status_code}")
+        self.status_code = status_code
+        self.body = body
+
+
+class {{ module_pascal }}Client:
+    """Synchronous typed HTTPX client for `{{ module }}` endpoints."""
+
+    def __init__(
+        self,
+        base_url: str = "http://127.0.0.1:8000",
+        *,
+        timeout: float = 10.0,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        self._client = httpx.Client(
+            base_url=base_url.rstrip("/"),
+            timeout=timeout,
+            transport=transport,
+            headers={"Accept": "application/json"},
+        )
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._client.close()
+{% for route in routes %}
+{% set ret_type = ("list[" ~ route.output ~ "DTO]") if route.output_many else (route.output ~ "DTO") %}
+
+    def {{ route.name }}(
+        self,
+{% if route.input %}
+        payload: {{ route.name | pascal }}Request,
+{% endif %}
+    ) -> {{ ret_type }}:
+        """Call `{{ route.method }} {{ route.path }}`."""
+        response = self._client.request(
+            "{{ route.method }}",
+            "{{ route.path }}",
+{% if route.input %}
+            json=payload.model_dump(mode="json"),
+{% endif %}
+        )
+        if response.is_error:
+            raise ApiError(response.status_code, response.text)
+{% if route.output_many %}
+        adapter = TypeAdapter(list[{{ route.output }}DTO])
+        return adapter.validate_python(response.json())
+{% else %}
+        return {{ route.output }}DTO.model_validate(response.json())
+{% endif %}
+{% endfor %}

@@ -1,0 +1,16 @@
+{
+  "module": "shipments",
+  "target": "python-sdk",
+  "spec_sha256": "d935ffa536a1eb9fe0173fc83c8fe7532b801cb3aa2716ab98ae0b45f4a03f19",
+  "files": [
+    "backend/generated/__init__.py",
+    "backend/generated/shipments/__init__.py",
+    "backend/generated/shipments/schema.py",
+    "backend/generated/shipments/contract.py",
+    "backend/generated/shipments/test_prop.py",
+    "backend/generated/shipments/model.py",
+    "backend/generated/shipments/route.py",
+    "sdk/generated/__init__.py",
+    "sdk/generated/shipments_client.py"
+  ]
+}

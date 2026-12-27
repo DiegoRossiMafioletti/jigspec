@@ -1,0 +1,60 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "jigspec"
+version = "0.1.0"
+description = "Contract-driven meta-framework separating deterministic codegen from an LLM handler sandbox with closed-loop verification."
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "MIT" }
+dependencies = [
+    "typer>=0.30.1",
+    "rich>=15.0.0",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.5",
+    "jinja2>=3.1.6",
+    "openai>=3.76.1",
+    "httpx>=0.29.0",
+    "fastapi>=0.168.5",
+    "sqlalchemy>=2.1.10",
+    "uvicorn>=0.58.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "hypothesis>=6.179.0",
+    "ruff>=0.17.8",
+]
+
+[project.optional-dependencies]
+audit = [
+    "pip-audit>=2.10.1",
+]
+
+[project.scripts]
+jigspec = "jigspec.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jigspec"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = [
+    "src",
+    "tests",
+    "benchmarks",
+    "examples/fullstack-app/backend",
+    "examples/python-ssr/backend",
+    "examples/python-domain/backend",
+    "examples/python-sdk/backend",
+    "examples/python-sdk/sdk",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"

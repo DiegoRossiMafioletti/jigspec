@@ -1,0 +1,104 @@
+module: shipments
+version: 1
+target: python-sdk
+
+paths:
+  backend: backend
+  sdk: sdk/generated
+
+entities:
+  - name: Shipment
+    table: shipments
+    fields:
+      - name: id
+        type: uuid
+        primary_key: true
+        generated: true
+      - name: tracking_ref
+        type: str
+        min_length: 1
+        max_length: 64
+      - name: weight_kg
+        type: decimal
+        gt: 0
+      - name: status
+        type: enum
+        values: [created, in_transit, delivered]
+        default: created
+
+routes:
+  - name: create_shipment
+    method: POST
+    path: /shipments
+    status_code: 201
+    summary: Register a new shipment
+    input:
+      - name: tracking_ref
+        type: str
+        min_length: 1
+        max_length: 64
+      - name: weight_kg
+        type: decimal
+        gt: 0
+        le: 10000
+    output: Shipment
+    effects:
+      - db.tx
+      - evt.publish
+
+  - name: list_shipments
+    method: GET
+    path: /shipments
+    status_code: 200
+    summary: List persisted shipments
+    output: Shipment
+    output_many: true
+    effects:
+      - db.read
+
+invariants:
+  - name: shipment_weight_positive
+    route: create_shipment
+    description: Shipment weight must always be strictly greater than zero
+    check:
+      kind: field_gt
+      field: weight_kg
+      value: 0
+
+  - name: shipment_weight_two_decimals
+    route: create_shipment
+    description: Shipment weight must be quantized to 2 decimal places
+    check:
+      kind: field_max_decimal_places
+      field: weight_kg
+      places: 2
+
+  - name: shipment_initial_status_created
+    route: create_shipment
+    description: Newly registered shipments must start in created status
+    check:
+      kind: field_eq
+      field: status
+      value: created
+
+  - name: shipment_tracking_matches_input
+    route: create_shipment
+    description: Shipment must preserve the requested tracking_ref
+    check:
+      kind: field_matches_input
+      field: tracking_ref
+      input_field: tracking_ref
+
+  - name: shipment_persisted
+    route: create_shipment
+    description: Shipment must be persisted via db.tx
+    check:
+      kind: effect_persisted
+      entity: Shipment
+
+  - name: shipment_created_event_published
+    route: create_shipment
+    description: Registering a shipment must emit a shipment.created event
+    check:
+      kind: effect_event_published
+      topic: shipment.created

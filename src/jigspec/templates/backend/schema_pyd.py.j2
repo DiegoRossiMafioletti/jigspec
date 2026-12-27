@@ -1,0 +1,71 @@
+# AUTO-GENERATED — DO NOT EDIT
+# jigspec-spec-sha256: {{ spec_sha256 }}
+"""Pydantic v2 contract schemas for module `{{ module }}`."""
+
+from __future__ import annotations
+
+{% if needs_datetime %}
+from datetime import datetime
+{% endif %}
+{% if needs_decimal %}
+from decimal import Decimal
+{% endif %}
+{% if needs_literal %}
+from typing import Literal
+{% endif %}
+{% if needs_datetime or needs_decimal or needs_literal %}
+
+{% endif %}
+from pydantic import BaseModel, ConfigDict, Field
+{% for entity in entities %}
+{% for field in entity.fields %}
+{% if field.type == "enum" %}
+
+{{ entity.name }}{{ field.name | pascal }} = Literal[{{ field.values | map("tojson") | join(", ") }}]
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% for entity in entities %}
+
+
+class {{ entity.name }}Schema(BaseModel):
+    """Contract schema for `{{ entity.name }}`."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+{% for field in entity.fields %}
+{% set field_args = pydantic_field_args(field) %}
+{% set field_t = py_type(field, entity.name) %}
+{% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
+{% if field_args %}
+    {{ field.name }}: {{ field_t }} = Field({{ field_args }})
+{% elif not field.required %}
+    {{ field.name }}: {{ field_t }} = None
+{% else %}
+    {{ field.name }}: {{ field_t }}
+{% endif %}
+{% endfor %}
+{% endfor %}
+{% for route in routes %}
+{% if route.input %}
+
+
+class {{ route.name | pascal }}Input(BaseModel):
+    """Input payload schema for `{{ route.method }} {{ route.path }}`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+{% for field in route.input %}
+{% set field_args = pydantic_field_args(field) %}
+{% set field_t = py_type(field) %}
+{% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
+{% if field_args %}
+    {{ field.name }}: {{ field_t }} = Field({{ field_args }})
+{% elif not field.required %}
+    {{ field.name }}: {{ field_t }} = None
+{% else %}
+    {{ field.name }}: {{ field_t }}
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endfor %}

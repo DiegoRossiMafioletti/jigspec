@@ -1,0 +1,101 @@
+module: orders
+version: 1
+
+paths:
+  backend: backend
+  frontend: frontend/src/generated/api
+
+entities:
+  - name: Order
+    table: orders
+    fields:
+      - name: id
+        type: uuid
+        primary_key: true
+        generated: true
+      - name: customer_id
+        type: str
+        min_length: 1
+        max_length: 64
+      - name: total
+        type: float
+        gt: 0
+      - name: status
+        type: enum
+        values: [pending, paid, cancelled]
+        default: pending
+
+routes:
+  - name: create_order
+    method: POST
+    path: /orders
+    status_code: 201
+    summary: Create a new order
+    input:
+      - name: customer_id
+        type: str
+        min_length: 1
+        max_length: 64
+      - name: total
+        type: float
+        gt: 0
+    output: Order
+    effects:
+      - db.tx
+      - evt.publish
+
+  - name: list_orders
+    method: GET
+    path: /orders
+    status_code: 200
+    summary: List existing orders
+    output: Order
+    output_many: true
+    effects:
+      - db.read
+
+invariants:
+  - name: order_total_positive
+    route: create_order
+    description: Created order total must always be strictly greater than zero
+    check:
+      kind: field_gt
+      field: total
+      value: 0
+
+  - name: order_initial_status_pending
+    route: create_order
+    description: Newly created orders must start in pending status
+    check:
+      kind: field_eq
+      field: status
+      value: pending
+
+  - name: order_customer_matches_input
+    route: create_order
+    description: Created order must preserve the requested customer_id
+    check:
+      kind: field_matches_input
+      field: customer_id
+      input_field: customer_id
+
+  - name: order_id_non_empty
+    route: create_order
+    description: Created order must have a generated non-empty id
+    check:
+      kind: field_non_empty
+      field: id
+
+  - name: order_persisted
+    route: create_order
+    description: Created order must be persisted through the db.tx effect
+    check:
+      kind: effect_persisted
+      entity: Order
+
+  - name: order_created_event_published
+    route: create_order
+    description: Creating an order must emit an order.created domain event
+    check:
+      kind: effect_event_published
+      topic: order.created

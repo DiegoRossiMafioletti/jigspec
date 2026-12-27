@@ -1,0 +1,142 @@
+# AUTO-GENERATED — DO NOT EDIT
+# jigspec-spec-sha256: {{ spec_sha256 }}
+"""Hypothesis property-based tests generated from `.spec.yaml` invariants."""
+
+from __future__ import annotations
+
+{% if needs_datetime_in_tests %}
+from datetime import datetime
+{% endif %}
+{% if needs_decimal_in_tests %}
+from decimal import Decimal
+{% endif %}
+{% if needs_literal_in_tests %}
+from typing import Literal
+{% endif %}
+{% if needs_datetime_in_tests or needs_decimal_in_tests or needs_literal_in_tests %}
+
+{% endif %}
+{% set has_input_invariants = namespace(value=false) %}
+{% for route in routes %}
+{% if invariants_by_route[route.name] and route.input %}
+{% set has_input_invariants.value = true %}
+{% endif %}
+{% endfor %}
+{% if has_input_invariants.value %}
+from hypothesis import given, settings
+from hypothesis import strategies as st
+{% endif %}
+
+from generated.{{ module }}.contract import Fake{{ module_pascal }}Effects
+{% set input_routes = [] %}
+{% for route in routes %}
+{% if invariants_by_route[route.name] and route.input %}
+{% set _ = input_routes.append(route) %}
+{% endif %}
+{% endfor %}
+{% if input_routes %}
+from generated.{{ module }}.schema import (
+{% for route in input_routes %}
+    {{ route.name | pascal }}Input,
+{% endfor %}
+)
+{% endif %}
+from handlers.{{ module }} import (
+{% for route in routes %}
+{% if invariants_by_route[route.name] %}
+    handle_{{ route.name }},
+{% endif %}
+{% endfor %}
+)
+{% for route in routes %}
+{% set route_invs = invariants_by_route[route.name] %}
+{% if route_invs %}
+
+
+{% if route.input %}
+@settings(max_examples=50, derandomize=True, database=None)
+@given(
+{% for field in route.input %}
+    {{ field.name }}={{ hypothesis_strategy(field) }},
+{% endfor %}
+)
+def test_{{ route.name }}_invariants(
+{% for field in route.input %}
+    {{ field.name }}: {{ py_type(field) }},
+{% endfor %}
+) -> None:
+    """Verify all declared invariants for `{{ route.method }} {{ route.path }}`."""
+    payload = {{ route.name | pascal }}Input(
+{% for field in route.input %}
+        {{ field.name }}={{ field.name }},
+{% endfor %}
+    )
+    effects = Fake{{ module_pascal }}Effects()
+    result = handle_{{ route.name }}(payload, effects)
+{% else %}
+def test_{{ route.name }}_invariants() -> None:
+    """Verify all declared invariants for `{{ route.method }} {{ route.path }}`."""
+    effects = Fake{{ module_pascal }}Effects()
+    result = handle_{{ route.name }}(effects)
+{% endif %}
+{% for inv in route_invs %}
+    # Invariant: {{ inv.name }}
+{% if inv.check.kind == "field_gt" %}
+    assert result.{{ inv.check.field }} > {{ inv.check.value }}, (
+        "Invariant '{{ inv.name }}' violated"
+    )
+{% elif inv.check.kind == "field_gte" %}
+    assert result.{{ inv.check.field }} >= {{ inv.check.value }}, (
+        "Invariant '{{ inv.name }}' violated"
+    )
+{% elif inv.check.kind == "field_eq" %}
+    assert result.{{ inv.check.field }} == {{ inv.check.value | tojson }}, (
+        "Invariant '{{ inv.name }}' violated"
+    )
+{% elif inv.check.kind == "field_matches_input" %}
+    assert result.{{ inv.check.field }} == payload.{{ inv.check.input_field }}, (
+        "Invariant '{{ inv.name }}' violated"
+    )
+{% elif inv.check.kind == "field_gte_input" %}
+    assert result.{{ inv.check.field }} >= payload.{{ inv.check.input_field }}, (
+        "Invariant '{{ inv.name }}' violated"
+    )
+{% elif inv.check.kind == "field_lte_input" %}
+    assert result.{{ inv.check.field }} <= payload.{{ inv.check.input_field }}, (
+        "Invariant '{{ inv.name }}' violated"
+    )
+{% elif inv.check.kind == "field_max_decimal_places" %}
+{% set quant = "1" if inv.check.places == 0 else ("0." ~ ("0" * (inv.check.places - 1)) ~ "1") %}
+    assert result.{{ inv.check.field }} == result.{{ inv.check.field }}.quantize(
+        Decimal("{{ quant }}")
+    ), "Invariant '{{ inv.name }}' violated"
+{% elif inv.check.kind == "idempotent" %}
+    repeat_effects = Fake{{ module_pascal }}Effects()
+{% if route.input %}
+    repeat_result = handle_{{ route.name }}(payload, repeat_effects)
+{% else %}
+    repeat_result = handle_{{ route.name }}(repeat_effects)
+{% endif %}
+    assert result == repeat_result, (
+        "Invariant '{{ inv.name }}' violated"
+    )
+{% elif inv.check.kind == "field_non_empty" %}
+    assert bool(result.{{ inv.check.field }}), (
+        "Invariant '{{ inv.name }}' violated"
+    )
+{% elif inv.check.kind == "effect_persisted" %}
+{% set ent = entities_by_name[inv.check.entity] %}
+{% set pk = (ent.fields | selectattr("primary_key") | list | first).name %}
+    assert any(
+        saved.{{ pk }} == result.{{ pk }}
+        for saved in effects.saved_{{ inv.check.entity | snake }}s
+    ), "Invariant '{{ inv.name }}' violated"
+{% elif inv.check.kind == "effect_event_published" %}
+    assert any(
+        evt.topic == {{ inv.check.topic | tojson }}
+        for evt in effects.published_events
+    ), "Invariant '{{ inv.name }}' violated"
+{% endif %}
+{% endfor %}
+{% endif %}
+{% endfor %}

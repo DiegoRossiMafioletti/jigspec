@@ -1,0 +1,17 @@
+{
+  "module": "tasks",
+  "target": "python-ssr",
+  "spec_sha256": "d2c8bcfadbbf4ff7b1042ade8aff2688ab6b1fa6d9db538b940699130210ef73",
+  "files": [
+    "backend/generated/__init__.py",
+    "backend/generated/tasks/__init__.py",
+    "backend/generated/tasks/schema.py",
+    "backend/generated/tasks/contract.py",
+    "backend/generated/tasks/test_prop.py",
+    "backend/generated/tasks/model.py",
+    "backend/generated/tasks/route.py",
+    "backend/generated/tasks/web.py",
+    "backend/generated/tasks/templates/index.html",
+    "backend/generated/tasks/templates/_list.html"
+  ]
+}

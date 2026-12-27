@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python (Pyright strict, Ruff, Pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --frozen --python 3.12
+
+      - name: Pyright (strict)
+        run: uv run pyright
+
+      - name: Ruff lint
+        run: >
+          uv run ruff check src tests benchmarks
+          examples/fullstack-app/backend
+          examples/python-ssr/backend
+          examples/python-domain/backend
+          examples/python-sdk/backend
+          examples/python-sdk/sdk
+
+      - name: Pytest (all 4 targets, failure loops, SDK, eject)
+        run: uv run pytest -v
+
+  frontend:
+    name: Frontend (TypeScript + Vite build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: examples/fullstack-app/frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: examples/fullstack-app/frontend
+        run: npm ci
+
+      - name: Type-check and build
+        working-directory: examples/fullstack-app/frontend
+        run: npm run build
