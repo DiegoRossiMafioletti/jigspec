@@ -9,6 +9,7 @@
 **Stop paying probabilistic LLMs to regenerate deterministic infrastructure.**
 
 <p>
+  <a href="https://pypi.org/project/jigspec/"><img src="https://img.shields.io/pypi/v/jigspec.svg" alt="PyPI version" /></a>
   <a href="https://github.com/DiegoRossiMafioletti/jigspec/actions/workflows/ci.yml"><img src="https://github.com/DiegoRossiMafioletti/jigspec/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/DiegoRossiMafioletti/jigspec/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-3776ab.svg" alt="Python 3.12+" />
@@ -141,7 +142,7 @@ Override any built-in `.j2` template per project with `--templates-dir <dir>`.
 ### 1. Install `jigspec`
 
 ```bash
-# From PyPI (once published)
+# From PyPI
 pip install jigspec
 # With FastAPI + SQLAlchemy + HTTPX runtime extras:
 pip install "jigspec[all]"
