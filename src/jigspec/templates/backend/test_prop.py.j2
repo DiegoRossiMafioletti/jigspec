@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-{% if async_mode %}
+{% if async_mode and invariants %}
 import asyncio
 {% endif %}
 {% if needs_datetime_in_tests %}
@@ -16,7 +16,7 @@ from decimal import Decimal
 {% if needs_literal_in_tests %}
 from typing import Literal
 {% endif %}
-{% if async_mode or needs_datetime_in_tests or needs_decimal_in_tests or needs_literal_in_tests %}
+{% if (async_mode and invariants) or needs_datetime_in_tests or needs_decimal_in_tests or needs_literal_in_tests %}
 
 {% endif %}
 {% set has_given_invariants = namespace(value=false) %}
@@ -33,10 +33,12 @@ from hypothesis import given, settings
 {% endif %}
 from hypothesis import strategies as st
 {% endif %}
+{% if invariants %}
 
 {% set test_contract_imports = ["Fake" ~ module_pascal ~ "Effects"] %}
 {% if needs_auth_in_tests %}{% set _ = test_contract_imports.append("Actor") %}{% endif %}
 from {{ gen_pkg }}.contract import {{ test_contract_imports | sort | join(", ") }}
+{% endif %}
 {% set test_schema_imports = [] %}
 {% for route in routes %}
 {% if invariants_by_route[route.name] and route.input %}

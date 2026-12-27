@@ -1,0 +1,68 @@
+"""SQLAlchemy 2.0 database engine and session factory (editable runtime scaffold)."""
+
+from __future__ import annotations
+
+import os
+{% if async_mode %}
+from collections.abc import AsyncIterator
+
+from sqlalchemy.ext.asyncio import (
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.orm import DeclarativeBase
+{% else %}
+from collections.abc import Iterator
+
+from sqlalchemy import create_engine
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+{% endif %}
+
+
+class Base(DeclarativeBase):
+    """Shared SQLAlchemy 2.0 declarative base."""
+
+
+{% if async_mode %}
+DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite+aiosqlite:///./app.db")
+engine = create_async_engine(DATABASE_URL, future=True)
+AsyncSessionLocal = async_sessionmaker(
+    bind=engine,
+    expire_on_commit=False,
+    class_=AsyncSession,
+)
+
+
+async def init_db() -> None:
+    """Create database tables if they do not exist."""
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+
+async def get_session() -> AsyncIterator[AsyncSession]:
+    """Yield an async database session."""
+    async with AsyncSessionLocal() as session:
+        yield session
+{% else %}
+DATABASE_URL = os.environ.get("DATABASE_URL", "sqlite:///./app.db")
+engine = create_engine(DATABASE_URL, future=True)
+SessionLocal = sessionmaker(
+    bind=engine,
+    autoflush=False,
+    autocommit=False,
+    expire_on_commit=False,
+    class_=Session,
+)
+
+
+def init_db() -> None:
+    """Create database tables if they do not exist."""
+    Base.metadata.create_all(bind=engine)
+
+
+def get_session() -> Iterator[Session]:
+    """Yield a synchronous database session."""
+    with SessionLocal() as session:
+        yield session
+{% endif %}

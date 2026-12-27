@@ -12,12 +12,16 @@ from rich.panel import Panel
 from rich.table import Table
 
 from jigspec.codegen import (
+    DriftReport,
+    check_spec,
     eject_module,
     generate_code,
     init_project,
     render_handler_stub,
+    scaffold_runtime,
 )
 from jigspec.llm_runner import LLMConfig, generate_handler_with_llm
+from jigspec.openapi_importer import import_openapi
 from jigspec.spec_schema import TargetName, load_spec, resolve_project_root
 from jigspec.verifier import verify_module
 
@@ -284,3 +288,164 @@ def eject_cmd(
     if result.sdk_dest is not None:
         console.print(f"[bold green]Python SDK client moved[/bold green] -> {result.sdk_dest}")
     console.print(f"Updated {len(result.updated_files)} files and unlinked module from jigspec.")
+
+
+@app.command("scaffold-runtime")
+def scaffold_runtime_cmd(
+    spec_path: Annotated[
+        Path,
+        typer.Argument(help="Path to the `.spec.yaml` contract file."),
+    ],
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Overwrite existing files in `runtime/` and `main.py`.",
+        ),
+    ] = False,
+    templates_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--templates-dir",
+            help="Optional directory with custom `.j2` template overrides.",
+        ),
+    ] = None,
+) -> None:
+    """Scaffold editable concrete runtime adapters (`runtime/` + `main.py`) for a module."""
+    try:
+        spec, _ = load_spec(spec_path)
+        result = scaffold_runtime(spec, spec_path, force=force, templates_dir=templates_dir)
+    except (FileNotFoundError, ValueError, ValidationError) as exc:
+        console.print(f"[bold red]Scaffold error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if result.written:
+        console.print(
+            f"[bold green]Scaffolded runtime[/bold green] for [cyan]{spec.module}[/cyan]:"
+        )
+        for path in result.written:
+            console.print(f"  + {path.relative_to(result.project_root)}")
+    if result.skipped:
+        console.print("[yellow]Skipped existing files (use --force to overwrite):[/yellow]")
+        for path in result.skipped:
+            console.print(f"  = {path.relative_to(result.project_root)}")
+
+
+@app.command("check")
+def check_cmd(
+    target_path: Annotated[
+        Path,
+        typer.Argument(help="Path to a `.spec.yaml` file or directory to check for drift."),
+    ],
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Emit compact JSON drift report for CI.",
+        ),
+    ] = False,
+    templates_dir: Annotated[
+        Path | None,
+        typer.Option(
+            "--templates-dir",
+            help="Optional directory with custom `.j2` template overrides.",
+        ),
+    ] = None,
+) -> None:
+    """Verify generated files and handler hashes match `.spec.yaml` (CI drift guard)."""
+    if target_path.is_dir():
+        spec_files = sorted(target_path.rglob("*.spec.yaml"))
+    elif target_path.is_file():
+        spec_files = [target_path]
+    else:
+        console.print(f"[bold red]Path not found:[/bold red] {target_path}")
+        raise typer.Exit(code=1)
+
+    if not spec_files:
+        console.print(f"[yellow]No `.spec.yaml` files found under {target_path}.[/yellow]")
+        raise typer.Exit(code=1)
+
+    all_ok = True
+    reports: list[DriftReport] = []
+    for sp in spec_files:
+        try:
+            spec, _ = load_spec(sp)
+            report = check_spec(spec, sp, templates_dir=templates_dir)
+        except (FileNotFoundError, ValueError, ValidationError) as exc:
+            console.print(f"[bold red]Spec error ({sp}):[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
+        reports.append(report)
+        if not report.ok:
+            all_ok = False
+
+    if json_output:
+        if len(reports) == 1:
+            typer.echo(reports[0].to_compact_json())
+        else:
+            typer.echo("[" + ",".join(r.to_compact_json() for r in reports) + "]")
+    else:
+        for report in reports:
+            if report.ok:
+                console.print(
+                    f"[bold green]OK[/bold green] — [cyan]{report.module}[/cyan] "
+                    f"is in sync ([dim]{report.spec_sha256[:12]}[/dim])"
+                )
+            else:
+                table = Table(title=f"Drift detected in {report.module}")
+                table.add_column("Kind")
+                table.add_column("File")
+                table.add_column("Detail")
+                for issue in report.issues:
+                    table.add_row(issue.kind, issue.file, issue.message)
+                console.print(table)
+
+    if not all_ok:
+        raise typer.Exit(code=1)
+
+
+@app.command("from-openapi")
+def from_openapi_cmd(
+    openapi_path: Annotated[
+        Path,
+        typer.Argument(help="Path to an OpenAPI 3.x `.json` or `.yaml` file."),
+    ],
+    module: Annotated[
+        str,
+        typer.Option("--module", "-m", help="Target snake_case module name."),
+    ],
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="Output path for the generated `.spec.yaml`."),
+    ],
+    target: Annotated[
+        TargetName,
+        typer.Option("--target", help="Target pack (`fullstack-react`, `python-sdk`, etc.)."),
+    ] = "fullstack-react",
+    async_mode: Annotated[
+        bool,
+        typer.Option("--async", help="Enable `async: true` in the generated spec."),
+    ] = False,
+    tag: Annotated[
+        str | None,
+        typer.Option("--tag", help="Optional OpenAPI tag to filter routes by."),
+    ] = None,
+) -> None:
+    """Import an OpenAPI 3.x document into a validated `.spec.yaml` draft."""
+    try:
+        spec, yaml_text = import_openapi(
+            openapi_path,
+            module=module,
+            target=target,
+            async_mode=async_mode,
+            tag_filter=tag,
+        )
+    except (FileNotFoundError, ValueError, ValidationError) as exc:
+        console.print(f"[bold red]OpenAPI import error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(yaml_text, encoding="utf-8")
+    console.print(
+        f"[bold green]Imported OpenAPI[/bold green] -> [cyan]{out}[/cyan] "
+        f"({len(spec.entities)} entities, {len(spec.routes)} routes)"
+    )

@@ -1,0 +1,261 @@
+"""Concrete runtime effects adapter for `{{ module }}` (editable scaffold)."""
+
+from __future__ import annotations
+
+{% set fn_kw = "async def" if async_mode else "def" %}
+{% set await_kw = "await " if async_mode else "" %}
+{% set has_db = ("db.tx" in all_effects or "db.read" in all_effects) and persisted_entities %}
+{% if "evt.publish" in all_effects %}
+import logging
+{% endif %}
+{% if async_mode %}
+from collections.abc import AsyncIterator
+{% else %}
+from collections.abc import Iterator
+{% endif %}
+{% if needs_datetime_in_contract %}
+from datetime import datetime
+{% endif %}
+{% if needs_decimal_in_contract %}
+from decimal import Decimal
+{% endif %}
+
+{% if has_db %}
+from sqlalchemy import select
+{% if async_mode %}
+from sqlalchemy.ext.asyncio import AsyncSession
+{% else %}
+from sqlalchemy.orm import Session
+{% endif %}
+
+{% endif %}
+from {{ gen_pkg }}.contract import {{ module_pascal }}Effects
+{% if has_db %}
+from {{ gen_pkg }}.model import (
+{% for entity in persisted_entities | sort(attribute="name") %}
+    {{ entity.name }}Model,
+{% endfor %}
+)
+from {{ gen_pkg }}.schema import (
+{% for entity in persisted_entities | sort(attribute="name") %}
+    {{ entity.name }}Schema,
+{% endfor %}
+)
+{% if async_mode %}
+from {{ runtime_pkg }}.db import AsyncSessionLocal
+{% else %}
+from {{ runtime_pkg }}.db import SessionLocal
+{% endif %}
+{% endif %}
+{% if "evt.publish" in all_effects %}
+
+logger = logging.getLogger(__name__)
+{% endif %}
+
+
+class SqlAlchemy{{ module_pascal }}Effects:
+    """Concrete SQLAlchemy 2.0 adapter satisfying `{{ module_pascal }}Effects`."""
+
+{% if has_db %}
+    def __init__(self, session: {{ "AsyncSession" if async_mode else "Session" }}) -> None:
+        self._session = session
+{% else %}
+    def __init__(self) -> None:
+        pass
+{% endif %}
+{% if "db.tx" in all_effects %}
+{% for entity in persisted_entities %}
+{% set pk = entity.pk_field() %}
+
+    {{ fn_kw }} save_{{ entity.name | snake }}(
+        self,
+        item: {{ entity.name }}Schema,
+    ) -> {{ entity.name }}Schema:
+        existing = {{ await_kw }}self._session.get({{ entity.name }}Model, item.{{ pk.name }})
+        if existing is None:
+            row = {{ entity.name }}Model(
+{% for field in entity.fields %}
+{% if field.secret %}
+                {{ field.name }}={{ (field.default if field.default is not none else ("" if field.type in ("str", "uuid", "enum") else None)) | py_repr }},
+{% elif field.type == "ref" %}
+{% if field.required %}
+                {{ field.name }}=item.{{ field.name }}.model_dump(mode="json"),
+{% else %}
+                {{ field.name }}=(
+                    item.{{ field.name }}.model_dump(mode="json")
+                    if item.{{ field.name }} is not None
+                    else None
+                ),
+{% endif %}
+{% elif field.type == "list" and field.items_ref %}
+{% if field.required %}
+                {{ field.name }}=[x.model_dump(mode="json") for x in item.{{ field.name }}],
+{% else %}
+                {{ field.name }}=(
+                    [x.model_dump(mode="json") for x in item.{{ field.name }}]
+                    if item.{{ field.name }} is not None
+                    else None
+                ),
+{% endif %}
+{% else %}
+                {{ field.name }}=item.{{ field.name }},
+{% endif %}
+{% endfor %}
+            )
+            self._session.add(row)
+        else:
+            row = existing
+{% for field in entity.fields %}
+{% if not field.primary_key and not field.secret %}
+{% if field.type == "ref" %}
+{% if field.required %}
+            row.{{ field.name }} = item.{{ field.name }}.model_dump(mode="json")
+{% else %}
+            row.{{ field.name }} = (
+                item.{{ field.name }}.model_dump(mode="json")
+                if item.{{ field.name }} is not None
+                else None
+            )
+{% endif %}
+{% elif field.type == "list" and field.items_ref %}
+{% if field.required %}
+            row.{{ field.name }} = [x.model_dump(mode="json") for x in item.{{ field.name }}]
+{% else %}
+            row.{{ field.name }} = (
+                [x.model_dump(mode="json") for x in item.{{ field.name }}]
+                if item.{{ field.name }} is not None
+                else None
+            )
+{% endif %}
+{% else %}
+            row.{{ field.name }} = item.{{ field.name }}
+{% endif %}
+{% endif %}
+{% endfor %}
+        {{ await_kw }}self._session.flush()
+        return {{ entity.name }}Schema.model_validate(row)
+
+    {{ fn_kw }} get_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> {{ entity.name }}Schema | None:
+        row = {{ await_kw }}self._session.get({{ entity.name }}Model, item_id)
+        if row is None:
+            return None
+        return {{ entity.name }}Schema.model_validate(row)
+
+    {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]:
+        stmt = select({{ entity.name }}Model)
+        rows = ({{ await_kw }}self._session.scalars(stmt)).all()
+        return [{{ entity.name }}Schema.model_validate(row) for row in rows]
+
+    {{ fn_kw }} delete_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> bool:
+        row = {{ await_kw }}self._session.get({{ entity.name }}Model, item_id)
+        if row is None:
+            return False
+        {{ await_kw }}self._session.delete(row)
+        {{ await_kw }}self._session.flush()
+        return True
+{% for lf in entity.lookup_fields %}
+{% set lf_field = entity.field_map()[lf] %}
+
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(
+        self,
+        value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
+    ) -> {{ entity.name }}Schema | None:
+        stmt = select({{ entity.name }}Model).where({{ entity.name }}Model.{{ lf }} == value)
+        row = ({{ await_kw }}self._session.scalars(stmt)).first()
+        if row is None:
+            return None
+        return {{ entity.name }}Schema.model_validate(row)
+{% endfor %}
+{% for ff in entity.filter_fields %}
+{% set ff_field = entity.field_map()[ff] %}
+
+    {{ fn_kw }} list_{{ entity.table }}_by_{{ ff }}(
+        self,
+        value: {{ "str" if ff_field.type == "enum" else py_type(ff_field) }},
+    ) -> list[{{ entity.name }}Schema]:
+        stmt = select({{ entity.name }}Model).where({{ entity.name }}Model.{{ ff }} == value)
+        rows = ({{ await_kw }}self._session.scalars(stmt)).all()
+        return [{{ entity.name }}Schema.model_validate(row) for row in rows]
+{% endfor %}
+{% endfor %}
+
+    {{ fn_kw }} commit(self) -> None:
+        {{ await_kw }}self._session.commit()
+
+    {{ fn_kw }} rollback(self) -> None:
+        {{ await_kw }}self._session.rollback()
+{% elif "db.read" in all_effects %}
+{% for entity in persisted_entities %}
+
+    {{ fn_kw }} get_{{ entity.name | snake }}(
+        self,
+        item_id: {{ pk_py_type(entity) }},
+    ) -> {{ entity.name }}Schema | None:
+        row = {{ await_kw }}self._session.get({{ entity.name }}Model, item_id)
+        if row is None:
+            return None
+        return {{ entity.name }}Schema.model_validate(row)
+
+    {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]:
+        stmt = select({{ entity.name }}Model)
+        rows = ({{ await_kw }}self._session.scalars(stmt)).all()
+        return [{{ entity.name }}Schema.model_validate(row) for row in rows]
+{% for lf in entity.lookup_fields %}
+{% set lf_field = entity.field_map()[lf] %}
+
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(
+        self,
+        value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
+    ) -> {{ entity.name }}Schema | None:
+        stmt = select({{ entity.name }}Model).where({{ entity.name }}Model.{{ lf }} == value)
+        row = ({{ await_kw }}self._session.scalars(stmt)).first()
+        if row is None:
+            return None
+        return {{ entity.name }}Schema.model_validate(row)
+{% endfor %}
+{% for ff in entity.filter_fields %}
+{% set ff_field = entity.field_map()[ff] %}
+
+    {{ fn_kw }} list_{{ entity.table }}_by_{{ ff }}(
+        self,
+        value: {{ "str" if ff_field.type == "enum" else py_type(ff_field) }},
+    ) -> list[{{ entity.name }}Schema]:
+        stmt = select({{ entity.name }}Model).where({{ entity.name }}Model.{{ ff }} == value)
+        rows = ({{ await_kw }}self._session.scalars(stmt)).all()
+        return [{{ entity.name }}Schema.model_validate(row) for row in rows]
+{% endfor %}
+{% endfor %}
+{% endif %}
+{% if "evt.publish" in all_effects %}
+
+    {{ fn_kw }} publish_event(self, topic: str, payload: dict[str, object]) -> None:
+        # Replace with your message broker (Kafka, RabbitMQ, Redis Streams, etc.).
+        logger.info("Published domain event topic=%s keys=%s", topic, sorted(payload.keys()))
+{% endif %}
+
+
+{% if async_mode %}
+async def get_{{ module }}_effects() -> AsyncIterator[{{ module_pascal }}Effects]:
+    """FastAPI dependency yielding concrete async effects for `{{ module }}`."""
+{% if has_db %}
+    async with AsyncSessionLocal() as session:
+        yield SqlAlchemy{{ module_pascal }}Effects(session)
+{% else %}
+    yield SqlAlchemy{{ module_pascal }}Effects()
+{% endif %}
+{% else %}
+def get_{{ module }}_effects() -> Iterator[{{ module_pascal }}Effects]:
+    """FastAPI dependency yielding concrete effects for `{{ module }}`."""
+{% if has_db %}
+    with SessionLocal() as session:
+        yield SqlAlchemy{{ module_pascal }}Effects(session)
+{% else %}
+    yield SqlAlchemy{{ module_pascal }}Effects()
+{% endif %}
+{% endif %}

@@ -1,0 +1,47 @@
+"""Authentication dependencies (editable runtime scaffold — fail-closed by default)."""
+
+from __future__ import annotations
+
+from fastapi import HTTPException, Request
+
+from {{ gen_pkg }}.contract import Actor
+{% set fn_kw = "async def" if async_mode else "def" %}
+{% if needs_user_auth or needs_admin_auth %}
+
+
+{{ fn_kw }} get_current_actor(request: Request) -> Actor:
+    """Resolve the authenticated actor from the incoming request.
+
+    TODO(security): Replace this fail-closed stub with real JWT/OAuth2/session
+    verification (never trust unverified headers in production).
+    """
+    _ = request
+    raise HTTPException(
+        status_code=401,
+        detail="Authentication not configured in runtime/auth.py",
+    )
+{% endif %}
+{% if needs_optional_auth %}
+
+
+{{ fn_kw }} get_optional_actor(request: Request) -> Actor | None:
+    """Resolve an optional authenticated actor (returns None for anonymous requests).
+
+    TODO(security): Verify session cookie or Authorization token when present.
+    """
+    _ = request
+    return None
+{% endif %}
+{% if needs_admin_auth %}
+
+
+{{ fn_kw }} get_current_admin(request: Request) -> Actor:
+    """Resolve an authenticated admin actor (fail-closed by default).
+
+    TODO(security): Verify JWT/OAuth2 credentials and enforce admin role/claims.
+    """
+    actor = {{ "await " if async_mode else "" }}get_current_actor(request)
+    if not actor.has_role("admin"):
+        raise HTTPException(status_code=403, detail="Admin role required")
+    return actor
+{% endif %}

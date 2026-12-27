@@ -7,9 +7,10 @@ import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from jinja2 import BaseLoader, ChoiceLoader, Environment, FileSystemLoader, PackageLoader
+from pydantic import BaseModel, Field
 
 from jigspec.spec_schema import (
     SNAKE_RE,
@@ -41,6 +42,35 @@ class CodegenResult:
     written_files: list[Path]
     spec_changed: bool
     handler_exists: bool
+
+
+@dataclass(frozen=True)
+class ScaffoldResult:
+    """Summary of scaffolding editable runtime adapters outside `generated/`."""
+
+    project_root: Path
+    written: list[Path]
+    skipped: list[Path]
+
+
+class DriftIssue(BaseModel):
+    """Single drift or staleness finding reported by `jigspec check`."""
+
+    kind: Literal["missing", "drifted", "missing_handler", "stale_handler"]
+    file: str
+    message: str
+
+
+class DriftReport(BaseModel):
+    """Structured outcome of `jigspec check` for a single `.spec.yaml`."""
+
+    ok: bool
+    module: str
+    spec_sha256: str
+    issues: list[DriftIssue] = Field(default_factory=list[DriftIssue])
+
+    def to_compact_json(self) -> str:
+        return self.model_dump_json(exclude_none=True)
 
 
 @dataclass(frozen=True)
@@ -862,32 +892,19 @@ invariants:
     return created
 
 
-def generate_code(
+def _render_deterministic_files(
     spec: ModuleSpec,
-    spec_path: Path,
+    project_root: Path,
+    backend_root: Path,
+    generated_root: Path,
+    generated_dir: Path,
+    spec_sha256: str,
     *,
-    dry_run: bool = False,
     templates_dir: Path | None = None,
-) -> CodegenResult:
-    """Render all deterministic files for the spec's target pack."""
-    project_root = resolve_project_root(spec_path)
-    if is_module_ejected(project_root, spec.module):
-        raise RuntimeError(
-            f"Module {spec.module!r} has been ejected and is no longer managed by jigspec."
-        )
-
-    spec_sha256 = spec.canonical_sha256()
-    backend_root = _safe_resolve_under(project_root, spec.paths.backend)
-    generated_root = _safe_resolve_under(backend_root, "generated")
-    generated_dir = _safe_resolve_under(generated_root, spec.module)
-    handler_path = _safe_resolve_under(backend_root, Path("handlers") / f"{spec.module}.py")
-
+) -> tuple[dict[Path, str], Path | None, Path | None]:
+    """Render all deterministic files for a spec in memory without touching disk."""
     frontend_file: Path | None = None
     sdk_file: Path | None = None
-
-    prev_hash = get_previous_spec_hash(generated_dir)
-    handler_hash = get_handler_spec_hash(handler_path)
-    spec_changed = (prev_hash != spec_sha256) or (handler_hash != spec_sha256)
 
     env = _make_jinja_env(templates_dir=templates_dir)
     ctx = _build_context(spec, spec_sha256)
@@ -946,6 +963,44 @@ def generate_code(
         )
         rendered_files[sdk_file] = env.get_template("sdk/client_httpx.py.j2").render(**ctx)
 
+    _ = backend_root
+    return rendered_files, frontend_file, sdk_file
+
+
+def generate_code(
+    spec: ModuleSpec,
+    spec_path: Path,
+    *,
+    dry_run: bool = False,
+    templates_dir: Path | None = None,
+) -> CodegenResult:
+    """Render all deterministic files for the spec's target pack."""
+    project_root = resolve_project_root(spec_path)
+    if is_module_ejected(project_root, spec.module):
+        raise RuntimeError(
+            f"Module {spec.module!r} has been ejected and is no longer managed by jigspec."
+        )
+
+    spec_sha256 = spec.canonical_sha256()
+    backend_root = _safe_resolve_under(project_root, spec.paths.backend)
+    generated_root = _safe_resolve_under(backend_root, "generated")
+    generated_dir = _safe_resolve_under(generated_root, spec.module)
+    handler_path = _safe_resolve_under(backend_root, Path("handlers") / f"{spec.module}.py")
+
+    prev_hash = get_previous_spec_hash(generated_dir)
+    handler_hash = get_handler_spec_hash(handler_path)
+    spec_changed = (prev_hash != spec_sha256) or (handler_hash != spec_sha256)
+
+    rendered_files, frontend_file, sdk_file = _render_deterministic_files(
+        spec,
+        project_root,
+        backend_root,
+        generated_root,
+        generated_dir,
+        spec_sha256,
+        templates_dir=templates_dir,
+    )
+
     written: list[Path] = []
     if not dry_run:
         for path, content in rendered_files.items():
@@ -975,6 +1030,132 @@ def generate_code(
         written_files=written,
         spec_changed=spec_changed,
         handler_exists=handler_path.is_file(),
+    )
+
+
+def scaffold_runtime(
+    spec: ModuleSpec,
+    spec_path: Path,
+    *,
+    force: bool = False,
+    templates_dir: Path | None = None,
+) -> ScaffoldResult:
+    """Scaffold editable concrete runtime adapters (`runtime/` + `main.py`) once."""
+    project_root = resolve_project_root(spec_path)
+    spec_sha256 = spec.canonical_sha256()
+    backend_root = _safe_resolve_under(project_root, spec.paths.backend)
+    runtime_dir = _safe_resolve_under(backend_root, "runtime")
+
+    env = _make_jinja_env(templates_dir=templates_dir)
+    ctx = _build_context(spec, spec_sha256)
+
+    candidates: dict[Path, str] = {
+        runtime_dir / "__init__.py": '"""Editable concrete runtime adapters."""\n',
+        runtime_dir / "effects.py": env.get_template("runtime/effects.py.j2").render(**ctx),
+    }
+
+    if spec.target != "python-domain":
+        if spec.persisted_entities():
+            candidates[runtime_dir / "db.py"] = env.get_template("runtime/db.py.j2").render(**ctx)
+        if ctx["needs_auth"]:
+            candidates[runtime_dir / "auth.py"] = env.get_template("runtime/auth.py.j2").render(
+                **ctx
+            )
+        candidates[backend_root / "main.py"] = env.get_template("runtime/main.py.j2").render(**ctx)
+
+    written: list[Path] = []
+    skipped: list[Path] = []
+    for path, content in candidates.items():
+        if path.exists() and not force:
+            skipped.append(path)
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+        written.append(path)
+
+    return ScaffoldResult(project_root=project_root, written=written, skipped=skipped)
+
+
+def check_spec(
+    spec: ModuleSpec,
+    spec_path: Path,
+    *,
+    templates_dir: Path | None = None,
+) -> DriftReport:
+    """Check whether generated files and handler hash match `.spec.yaml` without writing."""
+    project_root = resolve_project_root(spec_path)
+    spec_sha256 = spec.canonical_sha256()
+    if is_module_ejected(project_root, spec.module):
+        return DriftReport(ok=True, module=spec.module, spec_sha256=spec_sha256, issues=[])
+
+    backend_root = _safe_resolve_under(project_root, spec.paths.backend)
+    generated_root = _safe_resolve_under(backend_root, "generated")
+    generated_dir = _safe_resolve_under(generated_root, spec.module)
+    handler_path = _safe_resolve_under(backend_root, Path("handlers") / f"{spec.module}.py")
+
+    rendered_files, _, _ = _render_deterministic_files(
+        spec,
+        project_root,
+        backend_root,
+        generated_root,
+        generated_dir,
+        spec_sha256,
+        templates_dir=templates_dir,
+    )
+
+    issues: list[DriftIssue] = []
+    for path, expected in rendered_files.items():
+        rel = str(path.relative_to(project_root))
+        if not path.is_file():
+            issues.append(
+                DriftIssue(
+                    kind="missing",
+                    file=rel,
+                    message="Generated file is missing; run `jigspec build`.",
+                )
+            )
+        else:
+            actual = path.read_text(encoding="utf-8")
+            if actual != expected:
+                issues.append(
+                    DriftIssue(
+                        kind="drifted",
+                        file=rel,
+                        message=(
+                            "Generated file differs from `.spec.yaml` output "
+                            "(manual edit in generated/ or stale build)."
+                        ),
+                    )
+                )
+
+    rel_handler = str(handler_path.relative_to(project_root))
+    if not handler_path.is_file():
+        issues.append(
+            DriftIssue(
+                kind="missing_handler",
+                file=rel_handler,
+                message="Handler file does not exist.",
+            )
+        )
+    else:
+        handler_hash = get_handler_spec_hash(handler_path)
+        if handler_hash != spec_sha256:
+            issues.append(
+                DriftIssue(
+                    kind="stale_handler",
+                    file=rel_handler,
+                    message=(
+                        f"Handler spec hash ({handler_hash or 'missing'}) does not match "
+                        f"current spec ({spec_sha256[:12]})."
+                    ),
+                )
+            )
+
+    return DriftReport(
+        ok=len(issues) == 0,
+        module=spec.module,
+        spec_sha256=spec_sha256,
+        issues=issues,
     )
 
 

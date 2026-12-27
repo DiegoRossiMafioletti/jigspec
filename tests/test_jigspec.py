@@ -1547,4 +1547,570 @@ async def handle_delete_discount(
     )
 
 
+def test_v05_scaffold_runtime_sync_and_async_pyright_ruff_and_sqlite(tmp_path: Path) -> None:
+    """Verify `scaffold-runtime` generates Pyright-strict + Ruff-clean concrete SQLAlchemy
+    adapters for both sync and async specs, respects non-overwrite semantics, and runs
+    end-to-end against a real SQLite database via FastAPI TestClient.
+    """
+    import importlib
+    import os
+    import subprocess
+    import sys
+
+    from fastapi.testclient import TestClient
+
+    from jigspec.codegen import init_project, scaffold_runtime
+
+    # --- 1. Sync spec with real SQLite E2E ---
+    sync_proj = tmp_path / "sync_bookmarks"
+    init_project(sync_proj, target="fullstack-react")
+    (sync_proj / "backend" / "handlers").mkdir(parents=True)
+    spec_path = sync_proj / "specs" / "bookmarks.spec.yaml"
+    spec_path.write_text(
+        """module: bookmarks
+version: 1
+target: fullstack-react
+
+paths:
+  backend: backend
+  frontend: frontend/src/generated/api
+
+entities:
+  - name: TagMeta
+    persisted: false
+    fields:
+      - name: label
+        type: str
+
+  - name: Bookmark
+    table: bookmarks
+    lookup_fields: [slug]
+    filter_fields: [folder]
+    fields:
+      - name: id
+        type: uuid
+        primary_key: true
+        generated: true
+      - name: slug
+        type: str
+        unique: true
+        min_length: 1
+        max_length: 64
+      - name: folder
+        type: str
+        index: true
+      - name: meta
+        type: ref
+        ref: TagMeta
+
+routes:
+  - name: create_bookmark
+    method: POST
+    path: /bookmarks
+    status_code: 201
+    input:
+      - name: slug
+        type: str
+        min_length: 1
+        max_length: 64
+      - name: folder
+        type: str
+        min_length: 1
+      - name: label
+        type: str
+        min_length: 1
+    output: Bookmark
+    effects: [db.tx, evt.publish]
+
+  - name: list_bookmarks
+    method: GET
+    path: /bookmarks
+    query_params:
+      - name: folder
+        type: str
+        required: false
+    output: Bookmark
+    output_many: true
+    paginated: true
+    effects: [db.read]
+
+  - name: delete_bookmark
+    method: DELETE
+    path: /bookmarks/{id}
+    path_params:
+      - name: id
+        type: uuid
+    output: null
+    effects: [db.tx]
+
+invariants:
+  - name: bookmark_persisted
+    route: create_bookmark
+    description: Created bookmark is persisted
+    check:
+      kind: effect_persisted
+      entity: Bookmark
+""",
+        encoding="utf-8",
+    )
+
+    spec, spec_sha = load_spec(spec_path)
+    cg = generate_code(spec, spec_path)
+    sc = scaffold_runtime(spec, spec_path)
+    assert len(sc.written) == 4  # runtime/__init__.py, db.py, effects.py, main.py
+    assert not sc.skipped
+
+    # Re-running without --force must skip all existing files
+    sc2 = scaffold_runtime(spec, spec_path)
+    assert not sc2.written
+    assert len(sc2.skipped) == len(sc.written)
+
+    (sync_proj / "backend" / "handlers" / "__init__.py").write_text("", encoding="utf-8")
+    (sync_proj / "backend" / "handlers" / "bookmarks.py").write_text(
+        f'''# jigspec-spec-sha256: {spec_sha}
+"""Bookmarks handler."""
+
+from __future__ import annotations
+
+from uuid import uuid4
+
+from generated.bookmarks.contract import (
+    ConflictError,
+    CreateBookmarkEffects,
+    DeleteBookmarkEffects,
+    ListBookmarksEffects,
+    NotFoundError,
+)
+from generated.bookmarks.schema import (
+    BookmarkPage,
+    BookmarkSchema,
+    CreateBookmarkInput,
+    TagMetaSchema,
+)
+
+
+def handle_create_bookmark(
+    payload: CreateBookmarkInput,
+    effects: CreateBookmarkEffects,
+) -> BookmarkSchema:
+    if effects.find_bookmark_by_slug(payload.slug) is not None:
+        raise ConflictError("Duplicate slug")
+    bm = BookmarkSchema(
+        id=str(uuid4()),
+        slug=payload.slug,
+        folder=payload.folder,
+        meta=TagMetaSchema(label=payload.label),
+    )
+    saved = effects.save_bookmark(bm)
+    effects.publish_event("bookmarks.created", {{"id": saved.id}})
+    return saved
+
+
+def handle_list_bookmarks(
+    folder: str | None,
+    skip: int,
+    limit: int,
+    effects: ListBookmarksEffects,
+) -> BookmarkPage:
+    items = (
+        effects.list_bookmarks_by_folder(folder)
+        if folder is not None
+        else effects.list_bookmarks()
+    )
+    return BookmarkPage(items=items[skip : skip + limit], total=len(items), skip=skip, limit=limit)
+
+
+def handle_delete_bookmark(id: str, effects: DeleteBookmarkEffects) -> None:
+    if not effects.delete_bookmark(id):
+        raise NotFoundError("Bookmark not found")
+''',
+        encoding="utf-8",
+    )
+
+    # Pyright strict + Ruff on generated + runtime + main.py
+    pyright_bin = str(Path(sys.executable).parent / "pyright")
+    ruff_bin = str(Path(sys.executable).parent / "ruff")
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(sync_proj / "backend")
+
+    pr = subprocess.run(
+        [
+            pyright_bin,
+            "--pythonpath",
+            sys.executable,
+            "-p",
+            str(sync_proj / "pyrightconfig.json"),
+            str(sync_proj / "backend"),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=str(sync_proj),
+        env=env,
+        check=False,
+    )
+    assert pr.returncode == 0, pr.stdout + pr.stderr
+
+    rf = subprocess.run(
+        [
+            ruff_bin,
+            "check",
+            "--config",
+            str(REPO_ROOT / "pyproject.toml"),
+            str(sync_proj / "backend"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rf.returncode == 0, rf.stdout + rf.stderr
+
+    # Real SQLite end-to-end HTTP test via FastAPI TestClient
+    db_file = sync_proj / "test.db"
+    old_db_url = os.environ.get("DATABASE_URL")
+    os.environ["DATABASE_URL"] = f"sqlite:///{db_file}"
+    sys.path.insert(0, str(sync_proj / "backend"))
+    # Clear any cached top-level modules from other tests
+    for mod_name in list(sys.modules):
+        if mod_name in ("main", "runtime", "generated", "handlers") or mod_name.startswith(
+            ("runtime.", "generated.", "handlers.")
+        ):
+            del sys.modules[mod_name]
+    try:
+        main_mod = importlib.import_module("main")
+        with TestClient(main_mod.app) as client:
+            assert client.get("/health").json() == {"status": "ok"}
+            created = client.post(
+                "/bookmarks",
+                json={"slug": "python-docs", "folder": "dev", "label": "reference"},
+            )
+            assert created.status_code == 201, created.text
+            bm_id = created.json()["id"]
+            assert created.json()["meta"] == {"label": "reference"}
+
+            listed = client.get("/bookmarks?folder=dev&skip=0&limit=10")
+            assert listed.status_code == 200
+            assert listed.json()["total"] == 1
+
+            deleted = client.delete(f"/bookmarks/{bm_id}")
+            assert deleted.status_code == 204
+            assert client.get("/bookmarks").json()["total"] == 0
+    finally:
+        sys.path.remove(str(sync_proj / "backend"))
+        if old_db_url is None:
+            os.environ.pop("DATABASE_URL", None)
+        else:
+            os.environ["DATABASE_URL"] = old_db_url
+        for mod_name in list(sys.modules):
+            if mod_name in ("main", "runtime", "generated", "handlers") or mod_name.startswith(
+                ("runtime.", "generated.", "handlers.")
+            ):
+                del sys.modules[mod_name]
+
+    # --- 2. Async spec with auth: optional + roles + Pyright strict + Ruff ---
+    async_proj = tmp_path / "async_notes"
+    init_project(async_proj, target="python-sdk")
+    (async_proj / "backend" / "handlers").mkdir(parents=True)
+    async_spec_path = async_proj / "specs" / "notes.spec.yaml"
+    async_spec_path.write_text(
+        """module: notes
+version: 1
+target: python-sdk
+async: true
+
+entities:
+  - name: Note
+    table: notes
+    fields:
+      - name: id
+        type: uuid
+        primary_key: true
+        generated: true
+      - name: body
+        type: str
+        min_length: 1
+
+routes:
+  - name: list_notes
+    method: GET
+    path: /notes
+    auth: optional
+    output: Note
+    output_many: true
+    effects: [db.read]
+  - name: create_note
+    method: POST
+    path: /notes
+    status_code: 201
+    roles: [notes:write]
+    input:
+      - name: body
+        type: str
+        min_length: 1
+    output: Note
+    effects: [db.tx]
+""",
+        encoding="utf-8",
+    )
+    a_spec, a_sha = load_spec(async_spec_path)
+    generate_code(a_spec, async_spec_path)
+    a_sc = scaffold_runtime(a_spec, async_spec_path)
+    assert any(p.name == "auth.py" for p in a_sc.written)
+    (async_proj / "backend" / "handlers" / "__init__.py").write_text("", encoding="utf-8")
+    (async_proj / "backend" / "handlers" / "notes.py").write_text(
+        f"# jigspec-spec-sha256: {a_sha}\n"
+        "from __future__ import annotations\n"
+        "from uuid import uuid4\n"
+        "from generated.notes.contract import Actor, CreateNoteEffects, ListNotesEffects\n"
+        "from generated.notes.schema import CreateNoteInput, NoteSchema\n\n"
+        "async def handle_list_notes(\n"
+        "    actor: Actor | None, effects: ListNotesEffects\n"
+        ") -> list[NoteSchema]:\n"
+        "    _ = actor\n"
+        "    return await effects.list_notes()\n\n"
+        "async def handle_create_note(\n"
+        "    payload: CreateNoteInput, actor: Actor, effects: CreateNoteEffects\n"
+        ") -> NoteSchema:\n"
+        "    _ = actor\n"
+        "    return await effects.save_note(NoteSchema(id=str(uuid4()), body=payload.body))\n",
+        encoding="utf-8",
+    )
+    env2 = os.environ.copy()
+    env2["PYTHONPATH"] = str(async_proj / "backend")
+    pr2 = subprocess.run(
+        [
+            pyright_bin,
+            "--pythonpath",
+            sys.executable,
+            "-p",
+            str(async_proj / "pyrightconfig.json"),
+            str(async_proj / "backend"),
+        ],
+        capture_output=True,
+        text=True,
+        cwd=str(async_proj),
+        env=env2,
+        check=False,
+    )
+    assert pr2.returncode == 0, pr2.stdout + pr2.stderr
+
+    rf2 = subprocess.run(
+        [
+            ruff_bin,
+            "check",
+            "--config",
+            str(REPO_ROOT / "pyproject.toml"),
+            str(async_proj / "backend" / "runtime"),
+            str(async_proj / "backend" / "main.py"),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rf2.returncode == 0, rf2.stdout + rf2.stderr
+    _ = cg
+
+
+def test_v05_check_drift_guard_and_from_openapi_and_llm_benchmark(tmp_path: Path) -> None:
+    """Verify `jigspec check`, `jigspec from-openapi`, and `run_llm_benchmark.py --dry-run`."""
+    import json
+    import subprocess
+    import sys
+
+    from jigspec.codegen import check_spec
+    from jigspec.openapi_importer import import_openapi
+
+    # 1. All 4 built-in examples pass `check_spec` cleanly
+    for rel in (
+        "examples/fullstack-app/specs/orders.spec.yaml",
+        "examples/python-ssr/specs/tasks.spec.yaml",
+        "examples/python-domain/specs/shipping.spec.yaml",
+        "examples/python-sdk/specs/shipments.spec.yaml",
+    ):
+        sp = REPO_ROOT / rel
+        spec, _ = load_spec(sp)
+        rep = check_spec(spec, sp)
+        assert rep.ok, rep.to_compact_json()
+
+    # 2. Drift detection catches manual edits, missing files, and stale handler hashes
+    proj = tmp_path / "drift_app"
+    (proj / "specs").mkdir(parents=True)
+    (proj / "backend" / "handlers").mkdir(parents=True)
+    sp = proj / "specs" / "widgets.spec.yaml"
+    sp.write_text(
+        """module: widgets
+version: 1
+target: python-domain
+
+entities:
+  - name: Widget
+    persisted: false
+    fields:
+      - name: name
+        type: str
+
+routes:
+  - name: echo_widget
+    method: CALL
+    input:
+      - name: name
+        type: str
+    output: Widget
+""",
+        encoding="utf-8",
+    )
+    spec, sha = load_spec(sp)
+    cg = generate_code(spec, sp)
+    cg.handler_path.write_text(
+        f"# jigspec-spec-sha256: {sha}\n"
+        "from __future__ import annotations\n"
+        "from generated.widgets.contract import EchoWidgetEffects\n"
+        "from generated.widgets.schema import EchoWidgetInput, WidgetSchema\n"
+        "def handle_echo_widget(\n"
+        "    payload: EchoWidgetInput, effects: EchoWidgetEffects\n"
+        ") -> WidgetSchema:\n"
+        "    _ = effects\n"
+        "    return WidgetSchema(name=payload.name)\n",
+        encoding="utf-8",
+    )
+    assert check_spec(spec, sp).ok
+
+    # Tamper with generated/schema.py and handler hash, delete service.py
+    schema_file = cg.generated_dir / "schema.py"
+    schema_file.write_text(schema_file.read_text(encoding="utf-8") + "\n# manual edit\n")
+    (cg.generated_dir / "service.py").unlink()
+    cg.handler_path.write_text("# jigspec-spec-sha256: deadbeef\n", encoding="utf-8")
+
+    drift = check_spec(spec, sp)
+    assert not drift.ok
+    kinds = {issue.kind for issue in drift.issues}
+    assert {"drifted", "missing", "stale_handler"} <= kinds
+
+    # 3. OpenAPI 3.1 importer -> valid ModuleSpec -> deterministic codegen
+    oa_file = tmp_path / "petstore.openapi.yaml"
+    oa_file.write_text(
+        """openapi: 3.1.0
+info:
+  title: Sample API
+  version: 1.0.0
+paths:
+  /pets:
+    get:
+      operationId: listPets
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+      responses:
+        '200':
+          description: ok
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Pet'
+    post:
+      operationId: createPet
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [petName]
+              properties:
+                petName:
+                  type: string
+                  minLength: 1
+                nickname:
+                  anyOf:
+                    - type: string
+                    - type: 'null'
+      responses:
+        '201':
+          description: created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Pet'
+  /pets/{petId}:
+    delete:
+      operationId: deletePet
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: deleted
+components:
+  schemas:
+    OwnerInfo:
+      type: object
+      required: [displayName]
+      properties:
+        displayName:
+          type: string
+    Pet:
+      type: object
+      required: [id, petName, owner]
+      properties:
+        id:
+          type: string
+          format: uuid
+        petName:
+          type: string
+        owner:
+          $ref: '#/components/schemas/OwnerInfo'
+""",
+        encoding="utf-8",
+    )
+    imported_spec, imported_yaml = import_openapi(
+        oa_file,
+        module="pets",
+        target="python-sdk",
+        async_mode=True,
+    )
+    assert imported_spec.module == "pets"
+    assert imported_spec.async_mode is True
+    assert {e.name for e in imported_spec.entities} == {"Pet", "OwnerInfo"}
+    assert len(imported_spec.routes) == 3
+    del_route = next(r for r in imported_spec.routes if r.name == "delete_pet")
+    assert del_route.output is None
+    assert del_route.status_code == 204
+    assert del_route.auth == "authenticated"
+
+    oa_proj = tmp_path / "oa_proj"
+    oa_spec_path = oa_proj / "specs" / "pets.spec.yaml"
+    oa_spec_path.parent.mkdir(parents=True)
+    oa_spec_path.write_text(imported_yaml, encoding="utf-8")
+    reloaded, _ = load_spec(oa_spec_path)
+    oa_cg = generate_code(reloaded, oa_spec_path)
+    assert oa_cg.sdk_file is not None and oa_cg.sdk_file.is_file()
+
+    # 4. Live LLM benchmark harness --dry-run executes cleanly
+    bench_proc = subprocess.run(
+        [sys.executable, str(REPO_ROOT / "benchmarks" / "run_llm_benchmark.py"), "--dry-run"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bench_proc.returncode == 0, bench_proc.stdout + bench_proc.stderr
+    bench_data = json.loads(bench_proc.stdout)
+    assert bench_data["module"] == "coupons"
+    assert bench_data["deterministic_generated_lines"] > 400
+    assert bench_data["runtime_scaffold_lines"] > 100
+
+
+
 

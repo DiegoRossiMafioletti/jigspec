@@ -167,9 +167,19 @@ jigspec build examples/python-sdk/specs/shipments.spec.yaml --no-llm
 
 # Verify only (compact JSON output for agents/CI)
 jigspec verify examples/python-domain/specs/shipping.spec.yaml --json
+
+# Check CI drift (fails if generated/ was edited manually or spec changed without rebuild)
+jigspec check examples/
+
+# Scaffold concrete SQLAlchemy 2.0 runtime adapters + FastAPI main.py (editable, outside generated/)
+jigspec scaffold-runtime specs/orders.spec.yaml
+
+# Draft a `.spec.yaml` from an existing OpenAPI 3.x document
+jigspec from-openapi openapi.json --module orders --out specs/orders.spec.yaml
 ```
 
-### What `.spec.yaml` Supports (`v0.4.0`)
+### What `.spec.yaml` & CLI Support (`v0.5.0`)
+- **Production Runtime Scaffold & CI Drift Guard:** `jigspec scaffold-runtime <spec>` generates editable SQLAlchemy 2.0 sync/async adapters (`runtime/db.py`, `runtime/auth.py`, `runtime/effects.py`, `main.py`) strictly typed against `<Module>Effects`; `jigspec check <path>` guards CI against manual edits in `generated/` or stale handlers; `jigspec from-openapi` imports OpenAPI 3.x specs for Strangler Fig adoption.
 - **Sync & Async (`async: true`):** generate synchronous or full `async def` / `await` routers, effect `Protocol`s, fakes, `Async<Module>Client` HTTPX SDKs, and Hypothesis tests (`asyncio.run`).
 - **Entities, Nested DTOs & ORM:** `uuid`, `str`, `int`, `float`, `decimal` (`precision`/`scale`), `bool`, `datetime`, `enum`, `list` (`items_type` or `items_ref`), `dict` (`value_type`), nested DTO `ref`, `required: false`, `secret: true` (persisted in ORM, excluded from public API schemas and TS/SDK clients), `persisted: false` (pure DTOs without DB tables), `foreign_key` + `ondelete` (`CASCADE | SET NULL | RESTRICT`), `index`, composite `indexes`, `unique`, typed PKs (`int`/`uuid`) in `get_`/`delete_`, 1:1 `lookup_fields` (`find_*`), and 1:N `filter_fields` (`list_*_by_*`).
 - **Routes, Preconditions, Pagination & RBAC:** `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`CALL`, `output: null` (`204 No Content`), `path_params` (URL-encoded in TS & HTTPX clients), `query_params`, automatic end-to-end `skip`/`limit` for `paginated: true` (`<Entity>Page`), cross-field & conditional `preconditions` (`gt|gte|lt|lte|neq|required_if|forbidden_if`, compiled into Pydantic `@model_validator` and Hypothesis `assume`), `auth: none | optional | authenticated | admin`, OAuth-style `roles: [discounts:read, discounts:write]`, and auth/cookie options in generated clients (`RequestOptions` in TS, `bearer_token`/`headers` in Python SDK).
@@ -220,5 +230,6 @@ pyright
 ruff check src tests benchmarks examples/fullstack-app/backend examples/python-ssr/backend examples/python-domain/backend examples/python-sdk/backend examples/python-sdk/sdk
 pytest
 python benchmarks/run_benchmarks.py
+python benchmarks/run_llm_benchmark.py --dry-run
 npm --prefix examples/fullstack-app/frontend run build
 ```

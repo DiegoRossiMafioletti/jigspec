@@ -1,0 +1,37 @@
+"""FastAPI application entrypoint mounting generated routers (editable scaffold)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from {{ gen_pkg }}.route import router as {{ module }}_router
+{% if target == "python-ssr" %}
+from {{ gen_pkg }}.web import web_router as {{ module }}_web_router
+{% endif %}
+{% if persisted_entities %}
+from {{ runtime_pkg }}.db import init_db
+{% endif %}
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
+{% if persisted_entities %}
+    {{ "await " if async_mode else "" }}init_db()
+{% endif %}
+    yield
+
+
+app = FastAPI(title="{{ module_pascal }} Service", lifespan=lifespan)
+app.include_router({{ module }}_router)
+{% if target == "python-ssr" %}
+app.include_router({{ module }}_web_router)
+{% endif %}
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    """Liveness probe endpoint."""
+    return {"status": "ok"}
