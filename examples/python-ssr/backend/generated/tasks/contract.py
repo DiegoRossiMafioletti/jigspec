@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: c2c0b19a5dda45551b96ad18bcf1d4f6599e2604000ce40876e6e79e09905edb
+# jigspec-spec-sha256: 181ae35e49bee76bab129bdb34ecfe6aafe61fa5263f760c39462c3e6fad6e21
 """Effect Protocols, domain errors, auth actor, and in-memory Fakes for `tasks`."""
 
 from __future__ import annotations
@@ -14,9 +14,17 @@ from generated.tasks.schema import (
 class DomainError(Exception):
     """Base HTTP-agnostic domain error raised by handlers."""
 
-    def __init__(self, detail: str) -> None:
+    def __init__(
+        self,
+        detail: str,
+        *,
+        code: str | None = None,
+        field: str | None = None,
+    ) -> None:
         super().__init__(detail)
         self.detail = detail
+        self.code = code
+        self.field = field
 
 
 class NotFoundError(DomainError):
@@ -91,7 +99,7 @@ class FakeTasksEffects:
 
     def get_task(self, item_id: str) -> TaskSchema | None:
         for existing in self.saved_tasks:
-            if str(existing.id) == item_id:
+            if existing.id == item_id:
                 return existing
         return None
 
@@ -100,7 +108,7 @@ class FakeTasksEffects:
 
     def delete_task(self, item_id: str) -> bool:
         for idx, existing in enumerate(self.saved_tasks):
-            if str(existing.id) == item_id:
+            if existing.id == item_id:
                 del self.saved_tasks[idx]
                 return True
         return False

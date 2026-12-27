@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+{% set fn_kw = "async def" if async_mode else "def" %}
+{% set await_kw = "await " if async_mode else "" %}
 {% set contract_imports = ["Fake" ~ module_pascal ~ "Effects"] %}
 {% if needs_auth %}{% set _ = contract_imports.append("Actor") %}{% endif %}
 {% for route in routes %}
@@ -48,7 +50,7 @@ from {{ handlers_pkg }} import (
 {% set _ = call_args.append("active_effects") %}
 
 
-def run_{{ route.name }}(
+{{ fn_kw }} run_{{ route.name }}(
 {% for pp in route.path_params %}
     {{ pp.name }}: {{ py_type(pp) }},
 {% endfor %}
@@ -67,5 +69,5 @@ def run_{{ route.name }}(
     active_effects: {{ route.name | pascal }}Effects = (
         effects if effects is not None else Fake{{ module_pascal }}Effects()
     )
-    return handle_{{ route.name }}({{ call_args | join(", ") }})
+    return {{ await_kw }}handle_{{ route.name }}({{ call_args | join(", ") }})
 {% endfor %}

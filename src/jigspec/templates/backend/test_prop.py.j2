@@ -4,6 +4,9 @@
 
 from __future__ import annotations
 
+{% if async_mode %}
+import asyncio
+{% endif %}
 {% if needs_datetime_in_tests %}
 from datetime import datetime
 {% endif %}
@@ -13,7 +16,7 @@ from decimal import Decimal
 {% if needs_literal_in_tests %}
 from typing import Literal
 {% endif %}
-{% if needs_datetime_in_tests or needs_decimal_in_tests or needs_literal_in_tests %}
+{% if async_mode or needs_datetime_in_tests or needs_decimal_in_tests or needs_literal_in_tests %}
 
 {% endif %}
 {% set has_given_invariants = namespace(value=false) %}
@@ -23,7 +26,11 @@ from typing import Literal
 {% endif %}
 {% endfor %}
 {% if has_given_invariants.value %}
+{% if needs_preconditions_in_tests %}
+from hypothesis import assume, given, settings
+{% else %}
 from hypothesis import given, settings
+{% endif %}
 from hypothesis import strategies as st
 {% endif %}
 
@@ -95,6 +102,11 @@ def test_{{ route.name }}_invariants(
 {% endif %}
 ) -> None:
     """Verify all declared invariants for `{{ route.method }} {{ route.path }}`."""
+{% for pre in route.preconditions %}
+{% set sym = op_symbol(pre.op) %}
+    if {{ pre.left }} is not None and {{ pre.right }} is not None:
+        assume({{ pre.left }} {{ sym }} {{ pre.right }})
+{% endfor %}
 {% if route.input %}
     payload = {{ route.name | pascal }}Input(
 {% for field in route.input %}
@@ -103,19 +115,29 @@ def test_{{ route.name }}_invariants(
     )
 {% endif %}
 {% if route.auth != "none" %}
+{% set actor_role = route.roles[0] if route.roles else ("admin" if route.auth == "admin" else "user") %}
     actor = Actor(
         subject_id=actor_subject_id,
         tenant_id=actor_tenant_id,
-        role={{ ("admin" if route.auth == "admin" else "user") | py_repr }},
+        role={{ actor_role | py_repr }},
+        roles=({{ actor_role | py_repr }},),
     )
 {% endif %}
     effects = Fake{{ module_pascal }}Effects()
+{% if async_mode %}
+    result = asyncio.run(handle_{{ route.name }}({{ call_args | join(", ") }}))
+{% else %}
     result = handle_{{ route.name }}({{ call_args | join(", ") }})
+{% endif %}
 {% else %}
 def test_{{ route.name }}_invariants() -> None:
     """Verify all declared invariants for `{{ route.method }} {{ route.path }}`."""
     effects = Fake{{ module_pascal }}Effects()
+{% if async_mode %}
+    result = asyncio.run(handle_{{ route.name }}(effects))
+{% else %}
     result = handle_{{ route.name }}(effects)
+{% endif %}
 {% endif %}
 {% for inv in route_invs %}
     # Invariant: {{ inv.name }}
@@ -160,7 +182,11 @@ def test_{{ route.name }}_invariants() -> None:
 {% for qp in route.query_params %}{% set _ = repeat_args.append(qp.name) %}{% endfor %}
 {% if route.auth != "none" %}{% set _ = repeat_args.append("actor") %}{% endif %}
 {% set _ = repeat_args.append("repeat_effects") %}
+{% if async_mode %}
+    repeat_result = asyncio.run(handle_{{ route.name }}({{ repeat_args | join(", ") }}))
+{% else %}
     repeat_result = handle_{{ route.name }}({{ repeat_args | join(", ") }})
+{% endif %}
     assert result == repeat_result, (
         "Invariant '{{ inv.name }}' violated"
     )
@@ -170,9 +196,9 @@ def test_{{ route.name }}_invariants() -> None:
     )
 {% elif inv.check.kind == "effect_persisted" %}
 {% set ent = entities_by_name[inv.check.entity] %}
-{% set pk = (ent.fields | selectattr("primary_key") | list | first).name %}
+{% set pk = ent.pk_field() %}
     assert any(
-        saved.{{ pk }} == result.{{ pk }}
+        saved.{{ pk.name }} == result.{{ pk.name }}
         for saved in effects.saved_{{ ent.table }}
     ), "Invariant '{{ inv.name }}' violated"
 {% elif inv.check.kind == "effect_event_published" %}

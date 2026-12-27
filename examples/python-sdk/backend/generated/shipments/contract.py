@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: f666d5f685ff1f49db762adce085d2d6117dc44d7fcbcfa6ff9fa8b7a1cb8892
+# jigspec-spec-sha256: ce7f536956ec8f1a34ebb3ef9381c99c895014a46329ae5d0ef0576b8ec2142b
 """Effect Protocols, domain errors, auth actor, and in-memory Fakes for `shipments`."""
 
 from __future__ import annotations
@@ -15,9 +15,17 @@ from generated.shipments.schema import (
 class DomainError(Exception):
     """Base HTTP-agnostic domain error raised by handlers."""
 
-    def __init__(self, detail: str) -> None:
+    def __init__(
+        self,
+        detail: str,
+        *,
+        code: str | None = None,
+        field: str | None = None,
+    ) -> None:
         super().__init__(detail)
         self.detail = detail
+        self.code = code
+        self.field = field
 
 
 class NotFoundError(DomainError):
@@ -103,7 +111,7 @@ class FakeShipmentsEffects:
 
     def get_shipment(self, item_id: str) -> ShipmentSchema | None:
         for existing in self.saved_shipments:
-            if str(existing.id) == item_id:
+            if existing.id == item_id:
                 return existing
         return None
 
@@ -112,7 +120,7 @@ class FakeShipmentsEffects:
 
     def delete_shipment(self, item_id: str) -> bool:
         for idx, existing in enumerate(self.saved_shipments):
-            if str(existing.id) == item_id:
+            if existing.id == item_id:
                 del self.saved_shipments[idx]
                 return True
         return False

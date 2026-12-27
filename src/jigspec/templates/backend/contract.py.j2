@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+{% set fn_kw = "async def" if async_mode else "def" %}
 {% if "evt.publish" in all_effects or needs_auth %}
 from dataclasses import dataclass
 {% endif %}
@@ -13,15 +14,11 @@ from datetime import datetime
 {% if needs_decimal_in_contract %}
 from decimal import Decimal
 {% endif %}
-{% if needs_auth %}
-from typing import Literal, Protocol
-{% else %}
 from typing import Protocol
-{% endif %}
-{% if "db.tx" in all_effects or "db.read" in all_effects %}
+{% if ("db.tx" in all_effects or "db.read" in all_effects) and persisted_entities %}
 
 from {{ gen_pkg }}.schema import (
-{% for entity in entities %}
+{% for entity in persisted_entities %}
     {{ entity.name }}Schema,
 {% endfor %}
 )
@@ -31,9 +28,17 @@ from {{ gen_pkg }}.schema import (
 class DomainError(Exception):
     """Base HTTP-agnostic domain error raised by handlers."""
 
-    def __init__(self, detail: str) -> None:
+    def __init__(
+        self,
+        detail: str,
+        *,
+        code: str | None = None,
+        field: str | None = None,
+    ) -> None:
         super().__init__(detail)
         self.detail = detail
+        self.code = code
+        self.field = field
 
 
 class NotFoundError(DomainError):
@@ -59,7 +64,11 @@ class Actor:
 
     subject_id: str
     tenant_id: str
-    role: Literal["user", "admin"] = "user"
+    role: str = "user"
+    roles: tuple[str, ...] = ()
+
+    def has_role(self, *allowed: str) -> bool:
+        return self.role in allowed or any(r in self.roles for r in allowed)
 {% endif %}
 {% if "evt.publish" in all_effects %}
 
@@ -78,39 +87,39 @@ class {{ route.name | pascal }}Effects(Protocol):
     """Permitted side-effects for `{{ route.method }} {{ route.path }}`."""
 
 {% if "db.tx" in route.effects %}
-{% for entity in entities %}
-    def save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
+{% for entity in persisted_entities %}
+    {{ fn_kw }} save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
 
-    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None: ...
 
-    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
+    {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
 
-    def delete_{{ entity.name | snake }}(self, item_id: str) -> bool: ...
+    {{ fn_kw }} delete_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> bool: ...
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    def find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
 {% endfor %}
 {% endfor %}
-    def commit(self) -> None: ...
+    {{ fn_kw }} commit(self) -> None: ...
 
-    def rollback(self) -> None: ...
+    {{ fn_kw }} rollback(self) -> None: ...
 {% elif "db.read" in route.effects %}
-{% for entity in entities %}
-    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None: ...
+{% for entity in persisted_entities %}
+    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None: ...
 
-    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
+    {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    def find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
 {% endfor %}
 {% endfor %}
 {% endif %}
 {% if "evt.publish" in route.effects %}
-    def publish_event(self, topic: str, payload: dict[str, object]) -> None: ...
+    {{ fn_kw }} publish_event(self, topic: str, payload: dict[str, object]) -> None: ...
 {% endif %}
-{% if not route.effects %}
+{% if not route.effects or (not persisted_entities and "evt.publish" not in route.effects and "db.tx" not in route.effects) %}
     pass
 {% endif %}
 {% endfor %}
@@ -120,39 +129,39 @@ class {{ module_pascal }}Effects(Protocol):
     """Combined runtime effects Protocol for module `{{ module }}`."""
 
 {% if "db.tx" in all_effects %}
-{% for entity in entities %}
-    def save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
+{% for entity in persisted_entities %}
+    {{ fn_kw }} save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
 
-    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None: ...
 
-    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
+    {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
 
-    def delete_{{ entity.name | snake }}(self, item_id: str) -> bool: ...
+    {{ fn_kw }} delete_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> bool: ...
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    def find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
 {% endfor %}
 {% endfor %}
-    def commit(self) -> None: ...
+    {{ fn_kw }} commit(self) -> None: ...
 
-    def rollback(self) -> None: ...
+    {{ fn_kw }} rollback(self) -> None: ...
 {% elif "db.read" in all_effects %}
-{% for entity in entities %}
-    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None: ...
+{% for entity in persisted_entities %}
+    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None: ...
 
-    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
+    {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    def find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
 {% endfor %}
 {% endfor %}
 {% endif %}
 {% if "evt.publish" in all_effects %}
-    def publish_event(self, topic: str, payload: dict[str, object]) -> None: ...
+    {{ fn_kw }} publish_event(self, topic: str, payload: dict[str, object]) -> None: ...
 {% endif %}
-{% if not all_effects %}
+{% if not all_effects or (not persisted_entities and "evt.publish" not in all_effects and "db.tx" not in all_effects) %}
     pass
 {% endif %}
 
@@ -161,8 +170,8 @@ class Fake{{ module_pascal }}Effects:
     """In-memory deterministic fake implementing `{{ module_pascal }}Effects` for testing."""
 
     def __init__(self) -> None:
-{% if "db.tx" in all_effects or "db.read" in all_effects %}
-{% for entity in entities %}
+{% if ("db.tx" in all_effects or "db.read" in all_effects) and persisted_entities %}
+{% for entity in persisted_entities %}
         self.saved_{{ entity.table }}: list[{{ entity.name }}Schema] = []
 {% endfor %}
 {% endif %}
@@ -173,40 +182,40 @@ class Fake{{ module_pascal }}Effects:
 {% if "evt.publish" in all_effects %}
         self.published_events: list[PublishedEvent] = []
 {% endif %}
-{% if not all_effects %}
+{% if not all_effects or (not persisted_entities and "evt.publish" not in all_effects and "db.tx" not in all_effects) %}
         pass
 {% endif %}
 {% if "db.tx" in all_effects %}
-{% for entity in entities %}
-{% set pk = (entity.fields | selectattr("primary_key") | list | first).name %}
+{% for entity in persisted_entities %}
+{% set pk = entity.pk_field() %}
 
-    def save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema:
+    {{ fn_kw }} save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema:
         for idx, existing in enumerate(self.saved_{{ entity.table }}):
-            if existing.{{ pk }} == item.{{ pk }}:
+            if existing.{{ pk.name }} == item.{{ pk.name }}:
                 self.saved_{{ entity.table }}[idx] = item
                 return item
         self.saved_{{ entity.table }}.append(item)
         return item
 
-    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None:
+    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None:
         for existing in self.saved_{{ entity.table }}:
-            if str(existing.{{ pk }}) == item_id:
+            if existing.{{ pk.name }} == item_id:
                 return existing
         return None
 
-    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]:
+    {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]:
         return list(self.saved_{{ entity.table }})
 
-    def delete_{{ entity.name | snake }}(self, item_id: str) -> bool:
+    {{ fn_kw }} delete_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> bool:
         for idx, existing in enumerate(self.saved_{{ entity.table }}):
-            if str(existing.{{ pk }}) == item_id:
+            if existing.{{ pk.name }} == item_id:
                 del self.saved_{{ entity.table }}[idx]
                 return True
         return False
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    def find_{{ entity.name | snake }}_by_{{ lf }}(
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(
         self,
         value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
     ) -> {{ entity.name }}Schema | None:
@@ -217,27 +226,27 @@ class Fake{{ module_pascal }}Effects:
 {% endfor %}
 {% endfor %}
 
-    def commit(self) -> None:
+    {{ fn_kw }} commit(self) -> None:
         self.committed = True
 
-    def rollback(self) -> None:
+    {{ fn_kw }} rollback(self) -> None:
         self.rolled_back = True
 {% elif "db.read" in all_effects %}
-{% for entity in entities %}
-{% set pk = (entity.fields | selectattr("primary_key") | list | first).name %}
+{% for entity in persisted_entities %}
+{% set pk = entity.pk_field() %}
 
-    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None:
+    {{ fn_kw }} get_{{ entity.name | snake }}(self, item_id: {{ pk_py_type(entity) }}) -> {{ entity.name }}Schema | None:
         for existing in self.saved_{{ entity.table }}:
-            if str(existing.{{ pk }}) == item_id:
+            if existing.{{ pk.name }} == item_id:
                 return existing
         return None
 
-    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]:
+    {{ fn_kw }} list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]:
         return list(self.saved_{{ entity.table }})
 {% for lf in entity.lookup_fields %}
 {% set lf_field = entity.field_map()[lf] %}
 
-    def find_{{ entity.name | snake }}_by_{{ lf }}(
+    {{ fn_kw }} find_{{ entity.name | snake }}_by_{{ lf }}(
         self,
         value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
     ) -> {{ entity.name }}Schema | None:
@@ -250,6 +259,6 @@ class Fake{{ module_pascal }}Effects:
 {% endif %}
 {% if "evt.publish" in all_effects %}
 
-    def publish_event(self, topic: str, payload: dict[str, object]) -> None:
+    {{ fn_kw }} publish_event(self, topic: str, payload: dict[str, object]) -> None:
         self.published_events.append(PublishedEvent(topic=topic, payload=payload))
 {% endif %}

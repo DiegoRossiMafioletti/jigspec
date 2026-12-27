@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+{% set fn_kw = "async def" if async_mode else "def" %}
+{% set await_kw = "await " if async_mode else "" %}
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import parse_qs
@@ -35,13 +37,13 @@ web_router = APIRouter(tags=["{{ module }}-ssr"])
 
 
 @web_router.get("/", response_class=HTMLResponse)
-def {{ module }}_page(
+{{ fn_kw }} {{ module }}_page(
     request: Request,
     effects: Annotated[{{ module_pascal }}Effects, Depends(get_{{ module }}_effects)],
 ) -> HTMLResponse:
     """Render the full SSR HTML page for `{{ module }}`."""
 {% if list_route %}
-    items = handle_{{ list_route.name }}(effects)
+    items = {{ await_kw }}handle_{{ list_route.name }}(effects)
 {% else %}
     items: list[object] = []
 {% endif %}
@@ -53,13 +55,13 @@ def {{ module }}_page(
 
 
 @web_router.get("/web/{{ module }}/list", response_class=HTMLResponse)
-def {{ module }}_list_partial(
+{{ fn_kw }} {{ module }}_list_partial(
     request: Request,
     effects: Annotated[{{ module_pascal }}Effects, Depends(get_{{ module }}_effects)],
 ) -> HTMLResponse:
     """Render only the items list partial (HTMX fragment)."""
 {% if list_route %}
-    items = handle_{{ list_route.name }}(effects)
+    items = {{ await_kw }}handle_{{ list_route.name }}(effects)
 {% else %}
     items: list[object] = []
 {% endif %}
@@ -86,19 +88,19 @@ async def {{ module }}_create_form(
     try:
 {% if create_route.input %}
         payload = {{ create_route.name | pascal }}Input.model_validate(parsed)
-        handle_{{ create_route.name }}(payload, effects)
+        {{ await_kw }}handle_{{ create_route.name }}(payload, effects)
 {% else %}
-        handle_{{ create_route.name }}(effects)
+        {{ await_kw }}handle_{{ create_route.name }}(effects)
 {% endif %}
 {% if "db.tx" in create_route.effects %}
-        effects.commit()
+        {{ await_kw }}effects.commit()
 {% endif %}
     except ValidationError:
 {% if "db.tx" in create_route.effects %}
-        effects.rollback()
+        {{ await_kw }}effects.rollback()
 {% endif %}
 {% if list_route %}
-        items = handle_{{ list_route.name }}(effects)
+        items = {{ await_kw }}handle_{{ list_route.name }}(effects)
 {% else %}
         items: list[object] = []
 {% endif %}
@@ -111,13 +113,13 @@ async def {{ module }}_create_form(
         )
     except Exception:
 {% if "db.tx" in create_route.effects %}
-        effects.rollback()
+        {{ await_kw }}effects.rollback()
 {% endif %}
         raise
 
     if is_htmx:
 {% if list_route %}
-        items = handle_{{ list_route.name }}(effects)
+        items = {{ await_kw }}handle_{{ list_route.name }}(effects)
 {% else %}
         items = []
 {% endif %}

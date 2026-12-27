@@ -4,14 +4,16 @@
 
 from __future__ import annotations
 
+{% set fn_kw = "async def" if async_mode else "def" %}
+{% set await_kw = "await " if async_mode else "" %}
 {% set route_has_dt = namespace(value=false) %}
 {% set route_has_dec = namespace(value=false) %}
 {% set typing_names = ["Annotated"] %}
 {% for route in routes %}
 {% for f in route.path_params + route.query_params %}
-{% if f.type == "datetime" %}{% set route_has_dt.value = true %}{% endif %}
-{% if f.type == "decimal" %}{% set route_has_dec.value = true %}{% endif %}
-{% if f.type == "enum" and "Literal" not in typing_names %}{% set _ = typing_names.append("Literal") %}{% endif %}
+{% if f.type == "datetime" or f.items_type == "datetime" %}{% set route_has_dt.value = true %}{% endif %}
+{% if f.type == "decimal" or f.items_type == "decimal" %}{% set route_has_dec.value = true %}{% endif %}
+{% if (f.type == "enum" or f.items_type == "enum") and "Literal" not in typing_names %}{% set _ = typing_names.append("Literal") %}{% endif %}
 {% endfor %}
 {% endfor %}
 {% if route_has_dt.value %}
@@ -24,7 +26,7 @@ from typing import {{ typing_names | sort | join(", ") }}
 
 from fastapi import APIRouter, Depends, HTTPException
 
-{% set contract_names = ["ConflictError", "ForbiddenError", "NotFoundError", module_pascal ~ "Effects", "ValidationDomainError"] %}
+{% set contract_names = ["ConflictError", "DomainError", "ForbiddenError", "NotFoundError", module_pascal ~ "Effects", "ValidationDomainError"] %}
 {% if needs_auth %}{% set _ = contract_names.append("Actor") %}{% endif %}
 from {{ gen_pkg }}.contract import (
 {% for name in contract_names | sort %}
@@ -58,6 +60,12 @@ from {{ runtime_pkg }}.auth import {{ auth_deps | sort | join(", ") }}
 from {{ runtime_pkg }}.effects import get_{{ module }}_effects
 
 router = APIRouter(tags=["{{ module }}"])
+
+
+def _error_detail(exc: DomainError) -> str | dict[str, str | None]:
+    if exc.code is not None or exc.field is not None:
+        return {"detail": exc.detail, "code": exc.code, "field": exc.field}
+    return exc.detail
 {% for route in routes %}
 {% if route.paginated %}
 {% set ret_type = route.output ~ "Page" %}
@@ -82,7 +90,7 @@ router = APIRouter(tags=["{{ module }}"])
     summary={{ route.summary | tojson }},
 {% endif %}
 )
-def {{ route.name }}_endpoint(
+{{ fn_kw }} {{ route.name }}_endpoint(
 {% for pp in route.path_params %}
     {{ pp.name }}: {{ py_type(pp) }},
 {% endfor %}
@@ -106,35 +114,39 @@ def {{ route.name }}_endpoint(
 {% endif %}
 {% endfor %}
 ) -> {{ ret_type }}:
+{% if route.roles %}
+    if not actor.has_role({{ route.roles | map("py_repr") | join(", ") }}):
+        raise HTTPException(status_code=403, detail="Insufficient role")
+{% endif %}
     try:
-        result = handle_{{ route.name }}({{ call_args | join(", ") }})
+        result = {{ await_kw }}handle_{{ route.name }}({{ call_args | join(", ") }})
 {% if "db.tx" in route.effects %}
-        effects.commit()
+        {{ await_kw }}effects.commit()
 {% endif %}
         return result
     except NotFoundError as exc:
 {% if "db.tx" in route.effects %}
-        effects.rollback()
+        {{ await_kw }}effects.rollback()
 {% endif %}
-        raise HTTPException(status_code=404, detail=exc.detail) from exc
+        raise HTTPException(status_code=404, detail=_error_detail(exc)) from exc
     except ConflictError as exc:
 {% if "db.tx" in route.effects %}
-        effects.rollback()
+        {{ await_kw }}effects.rollback()
 {% endif %}
-        raise HTTPException(status_code=409, detail=exc.detail) from exc
+        raise HTTPException(status_code=409, detail=_error_detail(exc)) from exc
     except ForbiddenError as exc:
 {% if "db.tx" in route.effects %}
-        effects.rollback()
+        {{ await_kw }}effects.rollback()
 {% endif %}
-        raise HTTPException(status_code=403, detail=exc.detail) from exc
+        raise HTTPException(status_code=403, detail=_error_detail(exc)) from exc
     except ValidationDomainError as exc:
 {% if "db.tx" in route.effects %}
-        effects.rollback()
+        {{ await_kw }}effects.rollback()
 {% endif %}
-        raise HTTPException(status_code=400, detail=exc.detail) from exc
+        raise HTTPException(status_code=400, detail=_error_detail(exc)) from exc
 {% if "db.tx" in route.effects %}
     except Exception:
-        effects.rollback()
+        {{ await_kw }}effects.rollback()
         raise
 {% endif %}
 {% endfor %}

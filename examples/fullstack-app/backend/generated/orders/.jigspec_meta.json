@@ -1,7 +1,7 @@
 {
   "module": "orders",
   "target": "fullstack-react",
-  "spec_sha256": "d7f109a54792e24f12fab6ef32cdaf1e1f2e7de16a057ca64b59c5f2a4a3f870",
+  "spec_sha256": "7832756cf583252f18c23f9d5db0d1d8f46c429fa645dbeb3cbc8177b9cdbd0a",
   "files": [
     "backend/generated/__init__.py",
     "backend/generated/orders/__init__.py",

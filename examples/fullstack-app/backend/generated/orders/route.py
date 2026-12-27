@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: d7f109a54792e24f12fab6ef32cdaf1e1f2e7de16a057ca64b59c5f2a4a3f870
+# jigspec-spec-sha256: 7832756cf583252f18c23f9d5db0d1d8f46c429fa645dbeb3cbc8177b9cdbd0a
 """FastAPI router with automatic transaction lifecycle & domain error mapping."""
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from generated.orders.contract import (
     ConflictError,
+    DomainError,
     ForbiddenError,
     NotFoundError,
     OrdersEffects,
@@ -28,6 +29,12 @@ from runtime.effects import get_orders_effects
 router = APIRouter(tags=["orders"])
 
 
+def _error_detail(exc: DomainError) -> str | dict[str, str | None]:
+    if exc.code is not None or exc.field is not None:
+        return {"detail": exc.detail, "code": exc.code, "field": exc.field}
+    return exc.detail
+
+
 @router.post(
     "/orders",
     response_model=OrderSchema,
@@ -44,16 +51,16 @@ def create_order_endpoint(
         return result
     except NotFoundError as exc:
         effects.rollback()
-        raise HTTPException(status_code=404, detail=exc.detail) from exc
+        raise HTTPException(status_code=404, detail=_error_detail(exc)) from exc
     except ConflictError as exc:
         effects.rollback()
-        raise HTTPException(status_code=409, detail=exc.detail) from exc
+        raise HTTPException(status_code=409, detail=_error_detail(exc)) from exc
     except ForbiddenError as exc:
         effects.rollback()
-        raise HTTPException(status_code=403, detail=exc.detail) from exc
+        raise HTTPException(status_code=403, detail=_error_detail(exc)) from exc
     except ValidationDomainError as exc:
         effects.rollback()
-        raise HTTPException(status_code=400, detail=exc.detail) from exc
+        raise HTTPException(status_code=400, detail=_error_detail(exc)) from exc
     except Exception:
         effects.rollback()
         raise
@@ -72,10 +79,10 @@ def list_orders_endpoint(
         result = handle_list_orders(effects)
         return result
     except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.detail) from exc
+        raise HTTPException(status_code=404, detail=_error_detail(exc)) from exc
     except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=exc.detail) from exc
+        raise HTTPException(status_code=409, detail=_error_detail(exc)) from exc
     except ForbiddenError as exc:
-        raise HTTPException(status_code=403, detail=exc.detail) from exc
+        raise HTTPException(status_code=403, detail=_error_detail(exc)) from exc
     except ValidationDomainError as exc:
-        raise HTTPException(status_code=400, detail=exc.detail) from exc
+        raise HTTPException(status_code=400, detail=_error_detail(exc)) from exc

@@ -16,7 +16,8 @@ from typing import Literal
 {% if needs_datetime or needs_decimal or needs_literal %}
 
 {% endif %}
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field{% if needs_preconditions %}, model_validator{% endif %}
+
 {% for entity in entities %}
 {% for field in entity.public_fields() %}
 {% if field.type == "enum" %}
@@ -74,5 +75,21 @@ class {{ route.name | pascal }}Input(BaseModel):
     {{ field.name }}: {{ field_t }}
 {% endif %}
 {% endfor %}
+{% if route.preconditions %}
+
+    @model_validator(mode="after")
+    def _check_preconditions(self) -> {{ route.name | pascal }}Input:
+{% for pre in route.preconditions %}
+{% set sym = op_symbol(pre.op) %}
+{% set msg = pre.message or (pre.left ~ " must satisfy " ~ pre.left ~ " " ~ sym ~ " " ~ pre.right) %}
+        if (
+            self.{{ pre.left }} is not None
+            and self.{{ pre.right }} is not None
+            and not (self.{{ pre.left }} {{ sym }} self.{{ pre.right }})
+        ):
+            raise ValueError({{ msg | py_repr }})
+{% endfor %}
+        return self
+{% endif %}
 {% endif %}
 {% endfor %}

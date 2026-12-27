@@ -169,10 +169,11 @@ jigspec build examples/python-sdk/specs/shipments.spec.yaml --no-llm
 jigspec verify examples/python-domain/specs/shipping.spec.yaml --json
 ```
 
-### What `.spec.yaml` Supports (`v0.2.0`)
-- **Fields & ORM:** `uuid`, `str`, `int`, `float`, `decimal` (`precision`/`scale`), `bool`, `datetime`, `enum`, `required: false`, `secret: true` (persisted in ORM, excluded from public API schemas and TS/SDK clients), `foreign_key`, `index`, `unique`, and `lookup_fields` (`find_<entity>_by_<field>`).
-- **Routes & Auth:** `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`CALL`, `path_params`, `query_params`, `paginated: true` (`<Entity>Page`), and `auth: none | authenticated | admin` injecting a typed `Actor` principal (`field_matches_actor` invariant).
-- **Domain Errors (HTTP-agnostic):** handlers raise `NotFoundError` (`404`), `ConflictError` (`409`), `ForbiddenError` (`403`), or `ValidationDomainError` (`400`) without importing FastAPI; generated routers roll back transactions and map status codes automatically.
+### What `.spec.yaml` Supports (`v0.3.0`)
+- **Sync & Async (`async: true`):** generate synchronous or full `async def` / `await` routers, effect `Protocol`s, fakes, and Hypothesis tests (`asyncio.run`).
+- **Entities, DTOs & ORM:** `uuid`, `str`, `int`, `float`, `decimal` (`precision`/`scale`), `bool`, `datetime`, `enum`, `list` (`items_type`), `required: false`, `secret: true` (persisted in ORM, excluded from public API schemas and TS/SDK clients), `persisted: false` (pure response DTOs without DB tables), `foreign_key`, `index`, composite `indexes`, `unique`, typed PKs (`int`/`uuid`) in `get_`/`delete_`, and `lookup_fields`.
+- **Routes, Preconditions & RBAC:** `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`CALL`, `path_params`, `query_params`, `paginated: true` (`<Entity>Page`), cross-field `preconditions` (compiled into Pydantic `@model_validator` and Hypothesis `assume`), `auth: none | authenticated | admin`, and flexible `roles: [...]` RBAC checks on `Actor`.
+- **Structured Domain Errors (HTTP-agnostic):** handlers raise `NotFoundError` (`404`), `ConflictError` (`409`), `ForbiddenError` (`403`), or `ValidationDomainError` (`400`) with optional `code` and `field` metadata; generated routers roll back transactions and map HTTP responses automatically.
 - **Incremental Adoption:** configure `paths.import_prefix` (e.g., `app`) to drop generated modules straight into an existing package layout.
 
 ### 3. Run with an LLM (OpenAI Cloud or local Ollama)

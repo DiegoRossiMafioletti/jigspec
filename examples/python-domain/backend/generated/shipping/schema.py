@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: b6a81e7e19205e44e3ec1e13bd0c64e3241c67824799da4db80085d32c5b3081
+# jigspec-spec-sha256: a62ae007a787801182a2b51f57322ba56d4392315f09f5e9b23422310c6c2fad
 """Pydantic v2 contract schemas for module `shipping`."""
 
 from __future__ import annotations

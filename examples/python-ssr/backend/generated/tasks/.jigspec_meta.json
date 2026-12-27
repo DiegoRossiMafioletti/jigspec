@@ -1,7 +1,7 @@
 {
   "module": "tasks",
   "target": "python-ssr",
-  "spec_sha256": "c2c0b19a5dda45551b96ad18bcf1d4f6599e2604000ce40876e6e79e09905edb",
+  "spec_sha256": "181ae35e49bee76bab129bdb34ecfe6aafe61fa5263f760c39462c3e6fad6e21",
   "files": [
     "backend/generated/__init__.py",
     "backend/generated/tasks/__init__.py",

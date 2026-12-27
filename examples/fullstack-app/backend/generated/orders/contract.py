@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: d7f109a54792e24f12fab6ef32cdaf1e1f2e7de16a057ca64b59c5f2a4a3f870
+# jigspec-spec-sha256: 7832756cf583252f18c23f9d5db0d1d8f46c429fa645dbeb3cbc8177b9cdbd0a
 """Effect Protocols, domain errors, auth actor, and in-memory Fakes for `orders`."""
 
 from __future__ import annotations
@@ -15,9 +15,17 @@ from generated.orders.schema import (
 class DomainError(Exception):
     """Base HTTP-agnostic domain error raised by handlers."""
 
-    def __init__(self, detail: str) -> None:
+    def __init__(
+        self,
+        detail: str,
+        *,
+        code: str | None = None,
+        field: str | None = None,
+    ) -> None:
         super().__init__(detail)
         self.detail = detail
+        self.code = code
+        self.field = field
 
 
 class NotFoundError(DomainError):
@@ -103,7 +111,7 @@ class FakeOrdersEffects:
 
     def get_order(self, item_id: str) -> OrderSchema | None:
         for existing in self.saved_orders:
-            if str(existing.id) == item_id:
+            if existing.id == item_id:
                 return existing
         return None
 
@@ -112,7 +120,7 @@ class FakeOrdersEffects:
 
     def delete_order(self, item_id: str) -> bool:
         for idx, existing in enumerate(self.saved_orders):
-            if str(existing.id) == item_id:
+            if existing.id == item_id:
                 del self.saved_orders[idx]
                 return True
         return False

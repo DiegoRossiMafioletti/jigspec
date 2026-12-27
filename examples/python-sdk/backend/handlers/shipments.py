@@ -1,4 +1,4 @@
-# jigspec-spec-sha256: f666d5f685ff1f49db762adce085d2d6117dc44d7fcbcfa6ff9fa8b7a1cb8892
+# jigspec-spec-sha256: ce7f536956ec8f1a34ebb3ef9381c99c895014a46329ae5d0ef0576b8ec2142b
 """Business logic handlers for the shipments module (LLM sandbox)."""
 
 from __future__ import annotations

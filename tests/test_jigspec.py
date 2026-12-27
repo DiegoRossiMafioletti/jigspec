@@ -545,3 +545,276 @@ def handle_get_branch(
     assert verification.ok, verification.to_compact_json()
     assert verification.stage == "passed"
 
+
+def test_v03_async_dto_preconditions_int_pk_rbac_lists_and_indexes(tmp_path: Path) -> None:
+    """Verify all v0.3.0 features end-to-end: async: true, persisted: false DTO,
+    cross-field preconditions (Pydantic + Hypothesis assume), int PK in get/delete,
+    flexible RBAC roles + structured DomainError(code, field), list[T], composite indexes,
+    and rich exception reporting in verifier.py.
+    """
+    project = tmp_path / "async_tiers_app"
+    (project / "specs").mkdir(parents=True)
+    (project / "backend" / "runtime").mkdir(parents=True)
+    (project / "backend" / "handlers").mkdir(parents=True)
+
+    spec_path = project / "specs" / "tiers.spec.yaml"
+    spec_path.write_text(
+        """module: tiers
+version: 1
+target: fullstack-react
+async: true
+
+paths:
+  backend: backend
+  frontend: frontend/src/generated/api
+
+entities:
+  - name: RateTier
+    table: rate_tiers
+    indexes:
+      - [group_id, min_value]
+    fields:
+      - name: id
+        type: int
+        primary_key: true
+        generated: true
+      - name: group_id
+        type: int
+        ge: 1
+        index: true
+      - name: min_value
+        type: decimal
+        precision: 12
+        scale: 2
+        ge: 0
+      - name: max_value
+        type: decimal
+        precision: 12
+        scale: 2
+        required: false
+        gt: 0
+      - name: rate
+        type: decimal
+        precision: 5
+        scale: 4
+        ge: 0
+        le: 1
+      - name: tags
+        type: list
+        items_type: str
+
+  - name: TierSummary
+    persisted: false
+    fields:
+      - name: tier_count
+        type: int
+        ge: 0
+      - name: blended_factor
+        type: decimal
+        precision: 8
+        scale: 6
+        gt: 0
+        le: 1
+      - name: active_tags
+        type: list
+        items_type: str
+
+routes:
+  - name: create_tier
+    method: POST
+    path: /tiers
+    status_code: 201
+    roles: [admin, manager]
+    input:
+      - name: group_id
+        type: int
+        ge: 1
+      - name: min_value
+        type: decimal
+        ge: 0
+        le: 10000
+      - name: max_value
+        type: decimal
+        required: false
+        gt: 0
+        le: 100000
+      - name: rate
+        type: decimal
+        ge: 0
+        le: 1
+      - name: tags
+        type: list
+        items_type: str
+        max_length: 5
+    preconditions:
+      - op: gt
+        left: max_value
+        right: min_value
+        message: max_value must be strictly greater than min_value
+    output: RateTier
+    effects: [db.tx]
+
+  - name: summarize_factors
+    method: POST
+    path: /tiers/summarize
+    status_code: 200
+    auth: authenticated
+    input:
+      - name: percentages
+        type: list
+        items_type: decimal
+        min_length: 1
+        max_length: 5
+    output: TierSummary
+    effects: [db.read]
+
+invariants:
+  - name: tier_persisted
+    route: create_tier
+    description: Created tier must be persisted via async db.tx
+    check:
+      kind: effect_persisted
+      entity: RateTier
+
+  - name: blended_factor_six_decimals
+    route: summarize_factors
+    description: Blended factor must have at most 6 decimal places
+    check:
+      kind: field_max_decimal_places
+      field: blended_factor
+      places: 6
+
+  - name: blended_factor_positive
+    route: summarize_factors
+    description: Blended factor must remain positive
+    check:
+      kind: field_gt
+      field: blended_factor
+      value: 0
+""",
+        encoding="utf-8",
+    )
+
+    (project / "backend" / "runtime" / "__init__.py").write_text("", encoding="utf-8")
+    (project / "backend" / "runtime" / "db.py").write_text(
+        "from sqlalchemy.orm import DeclarativeBase\nclass Base(DeclarativeBase):\n    pass\n",
+        encoding="utf-8",
+    )
+    (project / "backend" / "runtime" / "auth.py").write_text(
+        "from generated.tiers.contract import Actor\n\n"
+        "def get_current_actor() -> Actor:\n"
+        '    return Actor(subject_id="u-1", tenant_id="t-1", role="manager", roles=("manager",))\n',
+        encoding="utf-8",
+    )
+    (project / "backend" / "runtime" / "effects.py").write_text(
+        "from collections.abc import AsyncIterator\n"
+        "from generated.tiers.contract import FakeTiersEffects, TiersEffects\n\n"
+        "_STORE = FakeTiersEffects()\n\n"
+        "async def get_tiers_effects() -> AsyncIterator[TiersEffects]:\n"
+        "    yield _STORE\n",
+        encoding="utf-8",
+    )
+    (project / "backend" / "handlers" / "__init__.py").write_text("", encoding="utf-8")
+    (project / "backend" / "handlers" / "tiers.py").write_text(
+        '''"""Async tier handlers exercising v0.3.0 features."""
+
+from __future__ import annotations
+
+from decimal import ROUND_HALF_UP, Decimal
+
+from generated.tiers.contract import (
+    Actor,
+    ConflictError,
+    CreateTierEffects,
+    SummarizeFactorsEffects,
+)
+from generated.tiers.schema import (
+    CreateTierInput,
+    RateTierSchema,
+    SummarizeFactorsInput,
+    TierSummarySchema,
+)
+
+_SIX = Decimal("0.000001")
+_HUNDRED = Decimal("100")
+
+
+async def handle_create_tier(
+    payload: CreateTierInput,
+    actor: Actor,
+    effects: CreateTierEffects,
+) -> RateTierSchema:
+    _ = actor
+    existing = await effects.list_rate_tiers()
+    for row in existing:
+        if row.group_id == payload.group_id and row.min_value == payload.min_value:
+            raise ConflictError(
+                "Duplicate tier boundary",
+                code="TIER_DUPLICATE",
+                field="min_value",
+            )
+    next_id = max((r.id for r in existing), default=0) + 1
+    tier = RateTierSchema(
+        id=next_id,
+        group_id=payload.group_id,
+        min_value=payload.min_value,
+        max_value=payload.max_value,
+        rate=payload.rate,
+        tags=payload.tags,
+    )
+    return await effects.save_rate_tier(tier)
+
+
+async def handle_summarize_factors(
+    payload: SummarizeFactorsInput,
+    actor: Actor,
+    effects: SummarizeFactorsEffects,
+) -> TierSummarySchema:
+    _ = actor
+    tiers = await effects.list_rate_tiers()
+    factor = Decimal("1")
+    for pct in payload.percentages:
+        clamped = min(max(pct, Decimal("0")), Decimal("99"))
+        factor *= Decimal("1") - clamped / _HUNDRED
+    quantized = max(Decimal("0.000001"), factor.quantize(_SIX, rounding=ROUND_HALF_UP))
+    tags = sorted({tag for t in tiers for tag in t.tags})
+    return TierSummarySchema(
+        tier_count=len(tiers),
+        blended_factor=quantized,
+        active_tags=tags,
+    )
+''',
+        encoding="utf-8",
+    )
+
+    spec, _ = load_spec(spec_path)
+    cg = generate_code(spec, spec_path)
+
+    model_src = (cg.generated_dir / "model.py").read_text(encoding="utf-8")
+    contract_src = (cg.generated_dir / "contract.py").read_text(encoding="utf-8")
+    schema_src = (cg.generated_dir / "schema.py").read_text(encoding="utf-8")
+    route_src = (cg.generated_dir / "route.py").read_text(encoding="utf-8")
+
+    # 1. persisted: false DTO excluded from model.py and DB methods in contract.py
+    assert "RateTierModel" in model_src
+    assert "TierSummaryModel" not in model_src
+    assert 'Index("ix_rate_tiers_group_id_min_value"' in model_src
+    assert "save_tier_summary" not in contract_src
+    # 2. int PK derived dynamically on get/delete & async def generated
+    assert "async def get_rate_tier(self, item_id: int)" in contract_src
+    assert "async def delete_rate_tier(self, item_id: int)" in contract_src
+    # 3. Precondition compiled into @model_validator
+    assert "@model_validator" in schema_src
+    # 4. RBAC role check + structured DomainError mapper in route.py
+    assert "actor.has_role('admin', 'manager')" in route_src
+    assert "_error_detail(exc)" in route_src
+
+    verification = verify_module(
+        module="tiers",
+        backend_root=project / "backend",
+        project_root=project,
+    )
+    assert verification.ok, verification.to_compact_json()
+    assert verification.stage == "passed"
+
+

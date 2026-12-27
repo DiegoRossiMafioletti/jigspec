@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: c2c0b19a5dda45551b96ad18bcf1d4f6599e2604000ce40876e6e79e09905edb
+# jigspec-spec-sha256: 181ae35e49bee76bab129bdb34ecfe6aafe61fa5263f760c39462c3e6fad6e21
 """FastAPI router with automatic transaction lifecycle & domain error mapping."""
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException
 
 from generated.tasks.contract import (
     ConflictError,
+    DomainError,
     ForbiddenError,
     NotFoundError,
     TasksEffects,
@@ -28,6 +29,12 @@ from runtime.effects import get_tasks_effects
 router = APIRouter(tags=["tasks"])
 
 
+def _error_detail(exc: DomainError) -> str | dict[str, str | None]:
+    if exc.code is not None or exc.field is not None:
+        return {"detail": exc.detail, "code": exc.code, "field": exc.field}
+    return exc.detail
+
+
 @router.post(
     "/tasks",
     response_model=TaskSchema,
@@ -44,16 +51,16 @@ def create_task_endpoint(
         return result
     except NotFoundError as exc:
         effects.rollback()
-        raise HTTPException(status_code=404, detail=exc.detail) from exc
+        raise HTTPException(status_code=404, detail=_error_detail(exc)) from exc
     except ConflictError as exc:
         effects.rollback()
-        raise HTTPException(status_code=409, detail=exc.detail) from exc
+        raise HTTPException(status_code=409, detail=_error_detail(exc)) from exc
     except ForbiddenError as exc:
         effects.rollback()
-        raise HTTPException(status_code=403, detail=exc.detail) from exc
+        raise HTTPException(status_code=403, detail=_error_detail(exc)) from exc
     except ValidationDomainError as exc:
         effects.rollback()
-        raise HTTPException(status_code=400, detail=exc.detail) from exc
+        raise HTTPException(status_code=400, detail=_error_detail(exc)) from exc
     except Exception:
         effects.rollback()
         raise
@@ -72,10 +79,10 @@ def list_tasks_endpoint(
         result = handle_list_tasks(effects)
         return result
     except NotFoundError as exc:
-        raise HTTPException(status_code=404, detail=exc.detail) from exc
+        raise HTTPException(status_code=404, detail=_error_detail(exc)) from exc
     except ConflictError as exc:
-        raise HTTPException(status_code=409, detail=exc.detail) from exc
+        raise HTTPException(status_code=409, detail=_error_detail(exc)) from exc
     except ForbiddenError as exc:
-        raise HTTPException(status_code=403, detail=exc.detail) from exc
+        raise HTTPException(status_code=403, detail=_error_detail(exc)) from exc
     except ValidationDomainError as exc:
-        raise HTTPException(status_code=400, detail=exc.detail) from exc
+        raise HTTPException(status_code=400, detail=_error_detail(exc)) from exc

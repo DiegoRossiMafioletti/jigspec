@@ -70,42 +70,78 @@ def to_snake(pascal: str) -> str:
     return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
 
 
+_SCALAR_PY_MAP = {
+    "uuid": "str",
+    "str": "str",
+    "int": "int",
+    "float": "float",
+    "decimal": "Decimal",
+    "bool": "bool",
+    "datetime": "datetime",
+}
+
+_SCALAR_TS_MAP = {
+    "uuid": "string",
+    "str": "string",
+    "int": "number",
+    "float": "number",
+    "decimal": "string",
+    "bool": "boolean",
+    "datetime": "string",
+}
+
+_OP_MAP = {
+    "gt": ">",
+    "gte": ">=",
+    "lt": "<",
+    "lte": "<=",
+    "neq": "!=",
+}
+
+
+def op_symbol(op: str) -> str:
+    return _OP_MAP[op]
+
+
 def py_type(field: FieldSpec | RouteInputField, entity_name: str = "") -> str:
+    if field.type == "list":
+        item_t = field.items_type or "str"
+        if item_t == "enum":
+            literals = ", ".join(repr(v) for v in field.values)
+            return f"list[Literal[{literals}]]"
+        return f"list[{_SCALAR_PY_MAP[item_t]}]"
     if field.type == "enum":
         if entity_name:
             return f"{entity_name}{to_pascal(field.name)}"
         literals = ", ".join(repr(v) for v in field.values)
         return f"Literal[{literals}]"
-    mapping = {
-        "uuid": "str",
-        "str": "str",
-        "int": "int",
-        "float": "float",
-        "decimal": "Decimal",
-        "bool": "bool",
-        "datetime": "datetime",
-    }
-    return mapping[field.type]
+    return _SCALAR_PY_MAP[field.type]
+
+
+def pk_py_type(entity: EntitySpec) -> str:
+    pk = entity.pk_field()
+    if pk is None:
+        return "str"
+    return "str" if pk.type == "enum" else py_type(pk)
 
 
 def ts_type(field: FieldSpec | RouteInputField, entity_name: str = "") -> str:
+    if field.type == "list":
+        item_t = field.items_type or "str"
+        if item_t == "enum":
+            union = " | ".join(f'"{v}"' for v in field.values)
+            return f"({union})[]"
+        return f"{_SCALAR_TS_MAP[item_t]}[]"
     if field.type == "enum":
         if entity_name:
             return f"{entity_name}{to_pascal(field.name)}"
         return " | ".join(f'"{v}"' for v in field.values)
-    mapping = {
-        "uuid": "string",
-        "str": "string",
-        "int": "number",
-        "float": "number",
-        "decimal": "string",
-        "bool": "boolean",
-        "datetime": "string",
-    }
-    return mapping[field.type]
+    return _SCALAR_TS_MAP[field.type]
 
 
 def sa_column_type(field: FieldSpec) -> str:
+    if field.type == "list":
+        return "JSON"
     if field.type == "uuid":
         return "String(36)"
     if field.type == "str":
@@ -209,6 +245,37 @@ def hypothesis_strategy(field: RouteInputField) -> str:
             "        places=2,\n"
             "    )"
         )
+    elif field.type == "list":
+        item_t = field.items_type or "str"
+        item_strat_map = {
+            "str": (
+                "st.text("
+                "alphabet=st.characters(min_codepoint=97, max_codepoint=122), "
+                "min_size=1, max_size=12)"
+            ),
+            "uuid": "st.uuids().map(str)",
+            "int": "st.integers(min_value=0, max_value=1000)",
+            "float": (
+                "st.floats(min_value=0.0, max_value=1000.0, "
+                "allow_nan=False, allow_infinity=False)"
+            ),
+            "decimal": (
+                'st.decimals(min_value=Decimal("0.00"), max_value=Decimal("100.00"), '
+                "allow_nan=False, allow_infinity=False, places=2)"
+            ),
+            "bool": "st.booleans()",
+            "enum": f"st.sampled_from({field.values!r})",
+            "datetime": "st.datetimes()",
+        }
+        min_items = field.min_length if field.min_length is not None else 0
+        max_items = min(field.max_length, 8) if field.max_length is not None else 5
+        base = (
+            f"st.lists(\n"
+            f"        {item_strat_map[item_t]},\n"
+            f"        min_size={min_items},\n"
+            f"        max_size={max_items},\n"
+            "    )"
+        )
     elif field.type == "bool":
         base = "st.booleans()"
     elif field.type == "enum":
@@ -261,28 +328,33 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     for inv in spec.invariants:
         invariants_by_route[inv.route].append(inv)
 
+    persisted_entities = spec.persisted_entities()
+
+    def _uses_type(f: FieldSpec | RouteInputField, t: str) -> bool:
+        return f.type == t or (f.type == "list" and f.items_type == t)
+
     needs_datetime = any(
-        f.type == "datetime"
+        _uses_type(f, "datetime")
         for e in spec.entities
         for f in e.fields
     ) or any(
-        f.type == "datetime"
+        _uses_type(f, "datetime")
         for r in spec.routes
         for f in (*r.path_params, *r.query_params, *r.input)
     )
 
     needs_decimal = any(
-        f.type == "decimal"
+        _uses_type(f, "decimal")
         for e in spec.entities
         for f in e.fields
     ) or any(
-        f.type == "decimal"
+        _uses_type(f, "decimal")
         for r in spec.routes
         for f in (*r.path_params, *r.query_params, *r.input)
     )
 
     needs_decimal_in_tests = any(
-        f.type == "decimal"
+        _uses_type(f, "decimal")
         for r in spec.routes
         if invariants_by_route[r.name]
         for f in (*r.path_params, *r.query_params, *r.input)
@@ -292,25 +364,25 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     )
 
     needs_literal_in_tests = any(
-        f.type == "enum"
+        _uses_type(f, "enum")
         for r in spec.routes
         if invariants_by_route[r.name]
         for f in (*r.path_params, *r.query_params, *r.input)
     )
 
     needs_datetime_in_tests = any(
-        f.type == "datetime"
+        _uses_type(f, "datetime")
         for r in spec.routes
         if invariants_by_route[r.name]
         for f in (*r.path_params, *r.query_params, *r.input)
     )
 
     needs_literal = any(
-        f.type == "enum"
+        _uses_type(f, "enum")
         for e in spec.entities
         for f in e.public_fields()
     ) or any(
-        f.type == "enum"
+        _uses_type(f, "enum")
         for r in spec.routes
         for f in (*r.path_params, *r.query_params, *r.input)
     )
@@ -322,15 +394,20 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     needs_user_auth = any(r.auth == "authenticated" for r in spec.routes)
     needs_admin_auth = any(r.auth == "admin" for r in spec.routes)
     paginated_entities = sorted({r.output for r in spec.routes if r.paginated})
-    needs_fk = any(f.foreign_key is not None for e in spec.entities for f in e.fields)
+    needs_fk = any(f.foreign_key is not None for e in persisted_entities for f in e.fields)
+    needs_indexes = any(bool(e.indexes) for e in persisted_entities)
+    needs_preconditions = any(bool(r.preconditions) for r in spec.routes)
+    needs_preconditions_in_tests = any(
+        bool(r.preconditions) for r in spec.routes if invariants_by_route[r.name]
+    )
     needs_decimal_in_contract = any(
         e.field_map()[lf].type == "decimal"
-        for e in spec.entities
+        for e in persisted_entities
         for lf in e.lookup_fields
     )
     needs_datetime_in_contract = any(
         e.field_map()[lf].type == "datetime"
-        for e in spec.entities
+        for e in persisted_entities
         for lf in e.lookup_fields
     )
 
@@ -346,6 +423,7 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     return {
         "spec": spec,
         "target": spec.target,
+        "async_mode": spec.async_mode,
         "module": spec.module,
         "module_pascal": to_pascal(spec.module),
         "spec_sha256": spec_sha256,
@@ -353,6 +431,7 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
         "handlers_pkg": handlers_pkg,
         "runtime_pkg": runtime_pkg,
         "entities": spec.entities,
+        "persisted_entities": persisted_entities,
         "primary_entity": primary_entity,
         "create_route": create_route,
         "list_route": list_route,
@@ -373,13 +452,18 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
         "needs_admin_auth": needs_admin_auth,
         "paginated_entities": paginated_entities,
         "needs_fk": needs_fk,
+        "needs_indexes": needs_indexes,
+        "needs_preconditions": needs_preconditions,
+        "needs_preconditions_in_tests": needs_preconditions_in_tests,
         "needs_decimal_in_contract": needs_decimal_in_contract,
         "needs_datetime_in_contract": needs_datetime_in_contract,
         "py_type": py_type,
+        "pk_py_type": pk_py_type,
         "ts_type": ts_type,
         "sa_column_type": sa_column_type,
         "pydantic_field_args": pydantic_field_args,
         "hypothesis_strategy": hypothesis_strategy,
+        "op_symbol": op_symbol,
     }
 
 
@@ -488,8 +572,9 @@ def render_handler_stub(spec: ModuleSpec, spec_sha256: str) -> str:
             params.append("actor: Actor")
         params.append(f"effects: {effects_type}")
 
+        fn_kw = "async def" if spec.async_mode else "def"
         lines.append("")
-        lines.append(f"def handle_{route.name}({', '.join(params)}) -> {return_type}:")
+        lines.append(f"{fn_kw} handle_{route.name}({', '.join(params)}) -> {return_type}:")
         lines.append(f'    """Implement {route.method} {route.path}."""')
         lines.append(
             f'    raise NotImplementedError("Handler handle_{route.name} is not implemented yet")'
@@ -645,10 +730,11 @@ def generate_code(
             "domain/service.py.j2"
         ).render(**ctx)
     else:
-        # Targets backed by FastAPI + SQLAlchemy 2.0
-        rendered_files[generated_dir / "model.py"] = env.get_template(
-            "backend/model_sa.py.j2"
-        ).render(**ctx)
+        # Targets backed by FastAPI + SQLAlchemy 2.0 (only emit model.py if persisted entities)
+        if spec.persisted_entities():
+            rendered_files[generated_dir / "model.py"] = env.get_template(
+                "backend/model_sa.py.j2"
+            ).render(**ctx)
         rendered_files[generated_dir / "route.py"] = env.get_template(
             "backend/route_fastapi.py.j2"
         ).render(**ctx)

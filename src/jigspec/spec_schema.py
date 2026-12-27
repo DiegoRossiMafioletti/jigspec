@@ -19,12 +19,14 @@ ENUM_VALUE_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 FK_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
 IMPORT_PREFIX_RE = re.compile(r"^([a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*)?$")
 
-FieldType = Literal["uuid", "str", "int", "float", "decimal", "bool", "datetime", "enum"]
+ScalarFieldType = Literal["uuid", "str", "int", "float", "decimal", "bool", "datetime", "enum"]
+FieldType = Literal["uuid", "str", "int", "float", "decimal", "bool", "datetime", "enum", "list"]
 EffectName = Literal["db.tx", "db.read", "evt.publish"]
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "CALL"]
 TargetName = Literal["fullstack-react", "python-ssr", "python-domain", "python-sdk"]
 AuthLevel = Literal["none", "authenticated", "admin"]
 ActorField = Literal["subject_id", "tenant_id", "role"]
+ComparisonOp = Literal["gt", "gte", "lt", "lte", "neq"]
 
 
 def _validate_relative_safe_path(value: str) -> str:
@@ -34,6 +36,11 @@ def _validate_relative_safe_path(value: str) -> str:
     return value
 
 
+def _to_snake(pascal: str) -> str:
+    s1 = re.sub(r"(.)([A-Z][a-z]+)", r"\1_\2", pascal)
+    return re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s1).lower()
+
+
 class FieldSpec(BaseModel):
     """Single entity field definition with declarative constraints."""
 
@@ -41,6 +48,7 @@ class FieldSpec(BaseModel):
 
     name: str
     type: FieldType
+    items_type: ScalarFieldType | None = None
     primary_key: bool = False
     generated: bool = False
     required: bool = True
@@ -83,16 +91,26 @@ class FieldSpec(BaseModel):
 
     @model_validator(mode="after")
     def _check_constraints(self) -> FieldSpec:
-        if self.type == "enum":
-            if not self.values:
-                raise ValueError(f"Enum field {self.name!r} must define non-empty 'values'")
-            if self.default is not None and str(self.default) not in self.values:
-                raise ValueError(
-                    f"Default {self.default!r} for enum field {self.name!r} "
-                    f"is not in {self.values!r}"
-                )
-        elif self.values:
-            raise ValueError(f"Only enum fields may specify 'values' (got {self.name!r})")
+        if self.type == "list":
+            if self.items_type is None:
+                raise ValueError(f"List field {self.name!r} must specify 'items_type'")
+            if self.items_type == "enum" and not self.values:
+                raise ValueError(f"List-of-enum field {self.name!r} must specify 'values'")
+            if self.primary_key:
+                raise ValueError(f"List field {self.name!r} cannot be a primary_key")
+        else:
+            if self.items_type is not None:
+                raise ValueError(f"Only list fields may specify 'items_type' (got {self.name!r})")
+            if self.type == "enum":
+                if not self.values:
+                    raise ValueError(f"Enum field {self.name!r} must define non-empty 'values'")
+                if self.default is not None and str(self.default) not in self.values:
+                    raise ValueError(
+                        f"Default {self.default!r} for enum field {self.name!r} "
+                        f"is not in {self.values!r}"
+                    )
+            elif self.values:
+                raise ValueError(f"Only enum fields may specify 'values' (got {self.name!r})")
 
         numeric_bounds = (self.gt, self.ge, self.lt, self.le)
         if any(b is not None for b in numeric_bounds) and self.type not in (
@@ -108,8 +126,8 @@ class FieldSpec(BaseModel):
             raise ValueError(f"precision/scale only valid for decimal field {self.name!r}")
 
         str_bounds = (self.min_length, self.max_length)
-        if any(b is not None for b in str_bounds) and self.type != "str":
-            raise ValueError(f"Length bounds only valid for str field {self.name!r}")
+        if any(b is not None for b in str_bounds) and self.type not in ("str", "list"):
+            raise ValueError(f"Length bounds only valid for str/list field {self.name!r}")
 
         if self.primary_key and self.secret:
             raise ValueError(f"Primary key field {self.name!r} cannot be marked secret")
@@ -118,14 +136,16 @@ class FieldSpec(BaseModel):
 
 
 class EntitySpec(BaseModel):
-    """Domain entity mapped to SQLAlchemy model, Pydantic schema, and TS/SDK DTO."""
+    """Domain entity or non-persisted DTO (`persisted: false`)."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
-    table: str
+    persisted: bool = True
+    table: str = ""
     fields: list[FieldSpec] = Field(min_length=1)
     lookup_fields: list[str] = Field(default_factory=list[str])
+    indexes: list[list[str]] = Field(default_factory=list[list[str]])
 
     @field_validator("name")
     @classmethod
@@ -137,28 +157,52 @@ class EntitySpec(BaseModel):
     @field_validator("table")
     @classmethod
     def _check_table(cls, value: str) -> str:
-        if not SNAKE_RE.match(value):
+        if value and not SNAKE_RE.match(value):
             raise ValueError(f"Table name must be snake_case: {value!r}")
         return value
 
     @model_validator(mode="after")
     def _check_fields(self) -> EntitySpec:
+        if self.persisted and not self.table:
+            raise ValueError(f"Persisted entity {self.name!r} must define a 'table' name")
+        if not self.table:
+            self.table = f"{_to_snake(self.name)}s"
+
         names = [f.name for f in self.fields]
         if len(names) != len(set(names)):
             raise ValueError(f"Duplicate field names in entity {self.name!r}")
+
         pks = [f for f in self.fields if f.primary_key]
-        if len(pks) != 1:
-            raise ValueError(f"Entity {self.name!r} must define exactly one primary_key field")
+        if self.persisted and len(pks) != 1:
+            raise ValueError(
+                f"Persisted entity {self.name!r} must define exactly one primary_key field"
+            )
+        if not self.persisted and len(pks) > 1:
+            raise ValueError(f"Entity {self.name!r} cannot define multiple primary_key fields")
+
         field_names = set(names)
         for lf in self.lookup_fields:
             if lf not in field_names:
                 raise ValueError(
                     f"lookup_field {lf!r} does not exist on entity {self.name!r}"
                 )
+        for idx_cols in self.indexes:
+            if len(idx_cols) < 2:
+                raise ValueError(
+                    f"Composite index on {self.name!r} must specify at least 2 columns"
+                )
+            for col in idx_cols:
+                if col not in field_names:
+                    raise ValueError(
+                        f"Index column {col!r} does not exist on entity {self.name!r}"
+                    )
         return self
 
     def field_map(self) -> dict[str, FieldSpec]:
         return {f.name: f for f in self.fields}
+
+    def pk_field(self) -> FieldSpec | None:
+        return next((f for f in self.fields if f.primary_key), None)
 
     def public_fields(self) -> list[FieldSpec]:
         """Return fields exposed in API output schemas (excluding `secret: true`)."""
@@ -172,6 +216,7 @@ class RouteInputField(BaseModel):
 
     name: str
     type: FieldType
+    items_type: ScalarFieldType | None = None
     required: bool = True
     default: str | int | float | bool | None = None
     min_length: int | None = None
@@ -190,10 +235,33 @@ class RouteInputField(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _check_enum(self) -> RouteInputField:
-        if self.type == "enum" and not self.values:
+    def _check_types(self) -> RouteInputField:
+        if self.type == "list":
+            if self.items_type is None:
+                raise ValueError(f"List input field {self.name!r} must specify 'items_type'")
+            if self.items_type == "enum" and not self.values:
+                raise ValueError(f"List-of-enum input field {self.name!r} must specify 'values'")
+        elif self.type == "enum" and not self.values:
             raise ValueError(f"Enum input field {self.name!r} must define 'values'")
         return self
+
+
+class PreconditionSpec(BaseModel):
+    """Declarative cross-field input precondition compiled to Pydantic validator & Hypothesis."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    op: ComparisonOp
+    left: str
+    right: str
+    message: str = ""
+
+    @field_validator("left", "right")
+    @classmethod
+    def _check_field_names(cls, value: str) -> str:
+        if not SNAKE_RE.match(value):
+            raise ValueError(f"Precondition field must be snake_case: {value!r}")
+        return value
 
 
 class RouteSpec(BaseModel):
@@ -207,9 +275,11 @@ class RouteSpec(BaseModel):
     status_code: int = 200
     summary: str = ""
     auth: AuthLevel = "none"
+    roles: list[str] = Field(default_factory=list[str])
     path_params: list[RouteInputField] = Field(default_factory=list[RouteInputField])
     query_params: list[RouteInputField] = Field(default_factory=list[RouteInputField])
     input: list[RouteInputField] = Field(default_factory=list[RouteInputField])
+    preconditions: list[PreconditionSpec] = Field(default_factory=list[PreconditionSpec])
     output: str
     output_many: bool = False
     paginated: bool = False
@@ -221,6 +291,14 @@ class RouteSpec(BaseModel):
         if not SNAKE_RE.match(value):
             raise ValueError(f"Route name must be snake_case: {value!r}")
         return value
+
+    @field_validator("roles")
+    @classmethod
+    def _check_roles(cls, roles: list[str]) -> list[str]:
+        for role in roles:
+            if not ENUM_VALUE_RE.match(role):
+                raise ValueError(f"Invalid role name: {role!r}")
+        return roles
 
     @field_validator("path")
     @classmethod
@@ -236,7 +314,9 @@ class RouteSpec(BaseModel):
         if self.method == "CALL" and not self.path:
             self.path = f"/{self.name}"
 
-        # Validate path_params match placeholders in `path`
+        if self.roles and self.auth == "none":
+            self.auth = "authenticated"
+
         placeholders = PATH_PARAM_RE.findall(self.path)
         declared = [p.name for p in self.path_params]
         if set(placeholders) != set(declared):
@@ -246,6 +326,14 @@ class RouteSpec(BaseModel):
             )
         if self.paginated and not self.output_many:
             raise ValueError(f"Route {self.name!r} sets paginated=true without output_many=true")
+
+        in_names = {f.name for f in self.input}
+        for pre in self.preconditions:
+            if pre.left not in in_names or pre.right not in in_names:
+                raise ValueError(
+                    f"Precondition ({pre.left} {pre.op} {pre.right}) on route {self.name!r} "
+                    f"must reference declared input fields"
+                )
         return self
 
     @field_validator("status_code")
@@ -403,11 +491,12 @@ class PathsSpec(BaseModel):
 class ModuleSpec(BaseModel):
     """Root contract specification loaded from a `.spec.yaml` file."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
     module: str
     version: int = 1
     target: TargetName = "fullstack-react"
+    async_mode: bool = Field(default=False, alias="async")
     paths: PathsSpec = Field(default_factory=PathsSpec)
     entities: list[EntitySpec] = Field(min_length=1)
     routes: list[RouteSpec] = Field(min_length=1)
@@ -494,6 +583,10 @@ class ModuleSpec(BaseModel):
                     raise ValueError(
                         f"Invariant {inv.name!r} references unknown entity {check.entity!r}"
                     )
+                if not entity_map[check.entity].persisted:
+                    raise ValueError(
+                        f"Invariant {inv.name!r} references non-persisted entity {check.entity!r}"
+                    )
                 if "db.tx" not in route.effects:
                     raise ValueError(
                         f"Invariant {inv.name!r} requires 'db.tx' effect on route {route.name!r}"
@@ -507,9 +600,12 @@ class ModuleSpec(BaseModel):
 
         return self
 
+    def persisted_entities(self) -> list[EntitySpec]:
+        return [e for e in self.entities if e.persisted]
+
     def canonical_sha256(self) -> str:
         """Compute deterministic SHA-256 digest of the normalized specification."""
-        canonical = self.model_dump_json(exclude_none=False)
+        canonical = self.model_dump_json(exclude_none=False, by_alias=True)
         return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
