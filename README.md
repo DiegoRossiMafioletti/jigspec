@@ -1,4 +1,4 @@
-<p align="center">
+<p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-logo-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-logo.svg" />
@@ -6,17 +6,15 @@
   </picture>
 </p>
 
-<p align="center">
-  <strong>Stop paying probabilistic LLMs to regenerate deterministic infrastructure.</strong>
-</p>
+**Stop paying probabilistic LLMs to regenerate deterministic infrastructure.**
 
-<p align="center">
+<p>
   <a href="https://github.com/DiegoRossiMafioletti/jigspec/actions/workflows/ci.yml"><img src="https://github.com/DiegoRossiMafioletti/jigspec/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/DiegoRossiMafioletti/jigspec/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-3776ab.svg" alt="Python 3.12+" />
 </p>
 
-<p align="center">
+<p>
   <img src="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-overview.svg" alt="jigspec architecture overview: declarative spec splits deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis" width="100%" />
 </p>
 
