@@ -15,7 +15,11 @@
 </p>
 
 <p>
-  <img src="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-overview.svg" alt="jigspec architecture overview: declarative spec splits deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis" width="100%" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-overview-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-overview.svg" />
+    <img src="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-overview.svg" alt="jigspec architecture overview: declarative spec splits deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis" width="100%" />
+  </picture>
 </p>
 
 `jigspec` is a **contract-driven meta-framework for AI-assisted development**. From a short declarative `.spec.yaml` contract, it deterministically generates your schemas, ORM models, HTTP/SSR routers, clients, capability-scoped effect `Protocol`s, and **Hypothesis** property tests—leaving the LLM with a tiny, strictly typed sandbox (`handlers/`) verified in a closed fail-fast loop (`Pyright --strict` -> `Hypothesis`).

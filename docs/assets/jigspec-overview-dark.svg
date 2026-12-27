@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 370" width="920" height="370" role="img" aria-label="How jigspec works: a small YAML spec generates the read-only jig around a tiny handler slot verified by Pyright and Hypothesis">
+  <defs>
+    <pattern id="dotsDark" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.9" fill="#232934"/>
+    </pattern>
+    <marker id="inkArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#94a3b8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="amberArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="greenArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 8.5 5 L 1 8.5" fill="none" stroke="#4ade80" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    </style>
+  </defs>
+
+  <!-- Matte charcoal notebook canvas with subtle dot grid -->
+  <rect x="1" y="1" width="918" height="368" rx="12" fill="#141820" stroke="#2a313d" stroke-width="1.5"/>
+  <rect x="12" y="12" width="896" height="346" rx="8" fill="url(#dotsDark)"/>
+
+  <!-- Minimal top caption -->
+  <text x="34" y="40" class="sans" fill="#f1f5f9" font-size="15" font-weight="600">How jigspec splits the work</text>
+  <text x="244" y="40" class="sans" fill="#94a3b8" font-size="13">— generate the scaffolding deterministically; constrain the LLM to one small slot.</text>
+
+  <!-- STEP 1: Spec file (left) -->
+  <g transform="translate(34, 84)">
+    <path d="M 0 6 Q 0 0 6 0 L 142 0 L 166 24 L 166 174 Q 166 180 160 180 L 6 180 Q 0 180 0 174 Z" fill="#1b212c" stroke="#64748b" stroke-width="1.6"/>
+    <path d="M 142 0 L 142 20 Q 142 24 146 24 L 166 24" fill="#232b38" stroke="#64748b" stroke-width="1.4" stroke-linejoin="round"/>
+
+    <text x="14" y="26" class="mono" fill="#f8fafc" font-size="12" font-weight="700">orders.spec.yaml</text>
+    <line x1="14" y1="36" x2="152" y2="36" stroke="#2d3646" stroke-width="1"/>
+
+    <text x="14" y="58" class="mono" fill="#cbd5e1" font-size="11">target: fullstack</text>
+    <text x="14" y="78" class="mono" fill="#cbd5e1" font-size="11">entity: Order</text>
+    <text x="14" y="98" class="mono" fill="#cbd5e1" font-size="11">route: POST /orders</text>
+    <text x="14" y="118" class="mono" fill="#cbd5e1" font-size="11">effects: [db.tx,</text>
+    <text x="24" y="133" class="mono" fill="#cbd5e1" font-size="11">evt.publish]</text>
+    <text x="14" y="153" class="mono" fill="#cbd5e1" font-size="11">invariants: [...]</text>
+
+    <text x="83" y="202" text-anchor="middle" class="sans" fill="#cbd5e1" font-size="11.5">Human writes contract</text>
+    <text x="83" y="217" text-anchor="middle" class="sans" fill="#94a3b8" font-size="10.5">(declarative, ~80 lines)</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <path d="M 206 174 C 228 174, 232 174, 254 174" fill="none" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#inkArrow)"/>
+  <text x="230" y="164" text-anchor="middle" class="mono" fill="#94a3b8" font-size="10">build</text>
+
+  <!-- STEP 2: The Jig (generated/) with the small handler slot nested inside -->
+  <g transform="translate(262, 68)">
+    <rect x="0" y="0" width="318" height="214" rx="10" fill="#18202c" stroke="#475569" stroke-width="1.7"/>
+    <text x="16" y="24" class="mono" fill="#f1f5f9" font-size="12" font-weight="700">generated/</text>
+    <text x="98" y="24" class="sans" fill="#94a3b8" font-size="11.5">deterministic jig (read-only · 0 tokens)</text>
+
+    <!-- Surrounding deterministic pieces -->
+    <rect x="16" y="38" width="90" height="32" rx="6" fill="#202938" stroke="#475569" stroke-width="1.2"/>
+    <text x="61" y="58" text-anchor="middle" class="mono" fill="#e2e8f0" font-size="11">schema.py</text>
+
+    <rect x="114" y="38" width="90" height="32" rx="6" fill="#202938" stroke="#475569" stroke-width="1.2"/>
+    <text x="159" y="58" text-anchor="middle" class="mono" fill="#e2e8f0" font-size="11">model.py</text>
+
+    <rect x="212" y="38" width="90" height="32" rx="6" fill="#202938" stroke="#475569" stroke-width="1.2"/>
+    <text x="257" y="58" text-anchor="middle" class="mono" fill="#e2e8f0" font-size="11">route.py</text>
+
+    <rect x="16" y="168" width="138" height="32" rx="6" fill="#202938" stroke="#475569" stroke-width="1.2"/>
+    <text x="85" y="188" text-anchor="middle" class="mono" fill="#e2e8f0" font-size="10">TS / SSR / Py SDK</text>
+
+    <rect x="164" y="168" width="138" height="32" rx="6" fill="#202938" stroke="#475569" stroke-width="1.2"/>
+    <text x="233" y="188" text-anchor="middle" class="mono" fill="#e2e8f0" font-size="10">test_prop.py + Fakes</text>
+
+    <!-- Inner cutout slot: handlers/ -->
+    <rect x="16" y="84" width="286" height="70" rx="8" fill="#2b2011" stroke="#d97706" stroke-width="1.6" stroke-dasharray="5,3"/>
+    <text x="28" y="105" class="mono" fill="#fde68a" font-size="11.5" font-weight="700">handlers/orders.py</text>
+    <text x="166" y="105" class="sans" fill="#fbbf24" font-size="10.5">← edit slot (~25 LOC)</text>
+    <text x="28" y="125" class="sans" fill="#fef3c7" font-size="10.5">Only sees its typed Effects Protocol (no raw DB/HTTP)</text>
+    <text x="28" y="142" class="mono" fill="#f59e0b" font-size="9.5">handle_create_order(payload, effects) -&gt; Order</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <path d="M 584 174 C 606 174, 608 174, 628 174" fill="none" stroke="#94a3b8" stroke-width="1.7" marker-end="url(#inkArrow)"/>
+  <text x="606" y="164" text-anchor="middle" class="mono" fill="#94a3b8" font-size="10">verify</text>
+
+  <!-- STEP 3: Two-stage verifier -->
+  <g transform="translate(636, 94)">
+    <rect x="0" y="0" width="142" height="160" rx="10" fill="#1b212c" stroke="#64748b" stroke-width="1.6"/>
+    <text x="71" y="24" text-anchor="middle" class="sans" fill="#f8fafc" font-size="12" font-weight="700">Checks</text>
+    <line x1="14" y1="34" x2="128" y2="34" stroke="#2d3646" stroke-width="1"/>
+
+    <text x="16" y="58" class="mono" fill="#f1f5f9" font-size="11.5" font-weight="600">1. Pyright</text>
+    <text x="26" y="74" class="sans" fill="#94a3b8" font-size="10.5">strict types &amp;</text>
+    <text x="26" y="87" class="sans" fill="#94a3b8" font-size="10.5">allowed effects</text>
+
+    <text x="16" y="114" class="mono" fill="#f1f5f9" font-size="11.5" font-weight="600">2. Hypothesis</text>
+    <text x="26" y="130" class="sans" fill="#94a3b8" font-size="10.5">invariants over</text>
+    <text x="26" y="143" class="sans" fill="#94a3b8" font-size="10.5">in-memory fakes</text>
+  </g>
+
+  <!-- Feedback loop on FAIL back to the handler slot -->
+  <path d="M 707 258 L 707 316 Q 707 326 697 326 L 430 326 Q 420 326 420 316 L 420 226" fill="none" stroke="#f59e0b" stroke-width="1.6" stroke-dasharray="4,3" marker-end="url(#amberArrow)"/>
+  <rect x="478" y="313" width="194" height="24" rx="5" fill="#141820"/>
+  <text x="575" y="329" text-anchor="middle" class="mono" fill="#fbbf24" font-size="11">fail → ~300 B JSON retry</text>
+
+  <!-- Arrow 3 -> 4 (PASS) -->
+  <path d="M 782 174 L 806 174" fill="none" stroke="#4ade80" stroke-width="1.8" marker-end="url(#greenArrow)"/>
+  <text x="794" y="164" text-anchor="middle" class="mono" fill="#4ade80" font-size="10" font-weight="600">ok</text>
+
+  <!-- STEP 4: Plain output -->
+  <g transform="translate(812, 114)">
+    <rect x="0" y="0" width="80" height="120" rx="10" fill="#10251c" stroke="#22c55e" stroke-width="1.6"/>
+    <text x="40" y="28" text-anchor="middle" class="sans" fill="#dcfce7" font-size="11.5" font-weight="700">Plain</text>
+    <text x="40" y="43" text-anchor="middle" class="sans" fill="#dcfce7" font-size="11.5" font-weight="700">Code</text>
+    <line x1="14" y1="54" x2="66" y2="54" stroke="#1e4633" stroke-width="1"/>
+    <text x="40" y="73" text-anchor="middle" class="sans" fill="#86efac" font-size="10">0 runtime</text>
+    <text x="40" y="86" text-anchor="middle" class="sans" fill="#86efac" font-size="10">deps</text>
+    <text x="40" y="106" text-anchor="middle" class="mono" fill="#4ade80" font-size="9.5">ejectable</text>
+  </g>
+</svg>
