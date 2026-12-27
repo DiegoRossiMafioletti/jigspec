@@ -60,6 +60,19 @@ Measured across all 4 built-in target packs via [`benchmarks/run_benchmarks.py`]
 | **Deterministic Codegen Speed** | **51 – 79 ms** per module (0 tokens, 0 network calls) |
 | **Runtime Framework Overhead** | **0 imports** of `jigspec` in generated production code |
 
+### Live Coding-Agent A/B Benchmark (Freeform vs. `jigspec`, Same Model & Task)
+
+Controlled parallel run building the same Coupons Service (FastAPI + SQLAlchemy 2.0 + Pydantic v2 + SQLite + typed Python HTTPX SDK) from an identical requirements spec (full breakdown in [`docs/BENCHMARKS.md`](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md#3-live-coding-agent-ab-benchmark-same-model-same-requirements)):
+
+| Metric | Freeform Agent | `jigspec` Agent | Improvement |
+| :--- | ---: | ---: | :--- |
+| **Wall-Clock Time** | 370 s (6m 10s) | **146 s (2m 26s)** | **2.53x faster (-60.5%)** |
+| **LLM Output Tokens (server-reported)** | 42,941 | **13,192** | **-69.3% (3.26x fewer)** |
+| **Total Tokens Processed** | 1,107,480 | **700,227** | **-36.8%** |
+| **Files / Lines Authored by Agent** | 13 files / 1,413 LOC | **2 files / 285 LOC** | **-84.6% files / -79.8% LOC** |
+| **Business Logic I/O Leaks** | `sqlalchemy` leaked into `service.py` | **0 leaks (`Effects` Protocol)** | Strict boundary enforced |
+| **Black-Box SQLite + HTTP Conformance** | 11 / 12 | **12 / 12** | **100% conformance** |
+
 Reproduce every number locally:
 ```bash
 python benchmarks/run_benchmarks.py

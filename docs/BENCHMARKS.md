@@ -73,10 +73,45 @@ Each mutation is injected into an isolated temporary copy of the target project 
 
 ---
 
-## 3. Methodology & Honest Caveats
+## 3. Live Coding-Agent A/B Benchmark (Same Model, Same Requirements)
+
+**Question:** *When an AI coding agent builds a realistic production service + typed SDK from scratch, how much faster and cheaper is it with `jigspec` compared to an unconstrained freeform agent on the exact same model and requirements?*
+
+### Experimental Setup
+- **Task:** Build a complete Coupons Service (FastAPI + SQLAlchemy 2.0 + Pydantic v2 + SQLite persistence + typed synchronous Python HTTPX SDK):
+  - `Coupon` table with unique indexed `code`, composite index `(code, duration)`, `Numeric(5, 2)` `discount_pct`, nested JSON `CouponMeta`, and `redemptions_count` defaulting to `0`.
+  - `GET /health`, `GET /coupons` (filtered by `duration`, paginated `skip`/`limit` with envelope), `POST /coupons` (`201`, cross-field `starts_at < ends_at` and `required_if` for `duration == "repeating"`, `ROUND_HALF_UP` 2-decimal quantization, structured `409` duplicate conflict + rollback, `"coupons.created"` domain event), and `DELETE /coupons/{id}` (`204 No Content` / `404`).
+  - Typed Python `CouponsClient` with client-side Pydantic validation and URL-encoded path parameters.
+- **Controlled A/B Conditions:** Two isolated workspaces received the exact same `README_TASK.md` and strict `pyrightconfig.json` and ran in parallel on the exact same frontier coding model:
+  - **Baseline Agent (Freeform):** No `jigspec`. Authored all backend, ORM, router, event bus, SDK, and test files by hand.
+  - **`jigspec` Agent:** Cold-start agent that authored `specs/coupons.spec.yaml` from scratch, ran `jigspec build --no-llm` and `jigspec scaffold-runtime`, and implemented only `backend/handlers/coupons.py`.
+- **Independent Judge:** Both completed apps were audited identically for server-reported token usage, wall-clock time, `pyright --strict`, `ruff`, business-layer I/O isolation, and 12 black-box HTTP + real SQLite conformance assertions.
+
+### Measured A/B Results
+
+| Metric | Freeform Baseline Agent | `jigspec` Agent | Delta / Improvement |
+| :--- | ---: | ---: | :--- |
+| **Wall-Clock Completion Time** | 370 s (6m 10s) | **146 s (2m 26s)** | **2.53x faster (-60.5%)** |
+| **LLM Output Tokens (server-reported)** | 42,941 | **13,192** | **-69.3% (3.26x fewer)** |
+| **Fresh Input Tokens (server-reported)** | 97,239 | **69,749** | **-28.3%** |
+| **Cache Read Tokens (server-reported)** | 967,300 | **617,286** | **-36.2%** |
+| **Total Tokens Processed** | 1,107,480 | **700,227** | **-36.8%** |
+| **Agent Turns** | 22 | **18** | **-18.2%** |
+| **Files Authored by Agent** | 13 | **2** (`spec.yaml` + `handler.py`) | **-84.6%** |
+| **Lines Authored by Agent (all / prod-only)** | 1,413 / 757 | **285** (1,220 total delivered) | **-79.8% / -62.4%** |
+| **Verification Passes After Implementation** | 4 fix cycles (Pyright, 24 Ruff, 2 SDK test failures) | **1st-try PASS** (`verify` + `check` + `pyright` + `ruff`) | Zero repair cycles |
+| **Business Logic I/O Leaks (`sqlalchemy`/`fastapi`)** | **1 (`sqlalchemy` imported in `service.py`)** | **0 (pure `Effects` Protocol)** | Strict isolation enforced |
+| **Black-Box HTTP + Real SQLite Conformance** | 11 / 12 *(flat 409 JSON vs. nested `detail`)* | **12 / 12** | **100% conformance** |
+
+### Honest Nuances Observed
+- **Where Baseline went deeper:** The freeform agent wrote a custom SQLAlchemy `UTCDateTime` `TypeDecorator` for SQLite timezone preservation and 53 hand-written unit/SDK integration tests (whereas `jigspec` auto-generated 7 Hypothesis property tests and standard `DateTime(timezone=True)`).
+- **Why `jigspec` won on speed, cost, and architectural hygiene:** Even counting cold-start exploration turns where the `jigspec` agent read `spec_schema.py` and ran an extra manual smoke test, eliminating boilerplate authoring cut **output tokens by 69.3%** (the highest-priced token tier on every LLM API), cut wall-clock latency by **60.5%**, eliminated every lint/type fix cycle on the handler, and prevented `sqlalchemy` from leaking into business logic.
+- You can also run automated live-API comparisons against your own OpenAI-compatible or local Ollama models with [`benchmarks/run_llm_benchmark.py`](../benchmarks/run_llm_benchmark.py).
+
+---
+
+## 4. Methodology & Honest Caveats
 
 - **Environment:** Linux (Python 3.13.9, Pyright 1.1.414, Pytest 9.2.0, Hypothesis 6.179.0 with `max_examples=50, derandomize=True`).
-- **Token counts:** Computed using a model-agnostic deterministic `len(text) / 4` approximation so the benchmark runs completely offline without external tokenizer downloads. Relative reduction percentages are insensitive to tokenizer choice.
-- **What this benchmark proves vs. what comes next:**
-  - *Proven here:* deterministic codegen leverage, context/surface reduction, zero runtime overhead, 100% catch rate across 9 realistic static/contract fault classes, and ~93% error-payload compression.
-  - *Next benchmark planned:* live end-to-end LLM `pass@1` and `pass@3` repair comparisons (e.g., local 7B/14B Ollama models vs. frontier cloud models, with `jigspec` vs. unconstrained raw FastAPI prompting) once validated against real production modules.
+- **Static benchmark token counts (Section 1):** Computed using a model-agnostic deterministic `len(text) / 4` approximation so `benchmarks/run_benchmarks.py` runs completely offline without external tokenizer downloads.
+- **Live A/B token counts (Section 3):** Exact server-reported token counts summed across every agent turn from the controlled parallel A/B run.

@@ -734,6 +734,30 @@ def render_handler_stub(spec: ModuleSpec, spec_sha256: str) -> str:
         "",
     ]
 
+    needs_stub_literal = any(
+        f.type == "enum" or f.items_type == "enum" or f.value_type == "enum"
+        for r in spec.routes
+        for f in (*r.path_params, *r.effective_query_params())
+    )
+    needs_stub_datetime = any(
+        f.type == "datetime" or f.items_type == "datetime"
+        for r in spec.routes
+        for f in (*r.path_params, *r.effective_query_params())
+    )
+    needs_stub_decimal = any(
+        f.type == "decimal" or f.items_type == "decimal"
+        for r in spec.routes
+        for f in (*r.path_params, *r.effective_query_params())
+    )
+    if needs_stub_datetime:
+        lines.append("from datetime import datetime")
+    if needs_stub_decimal:
+        lines.append("from decimal import Decimal")
+    if needs_stub_literal:
+        lines.append("from typing import Literal")
+    if needs_stub_datetime or needs_stub_decimal or needs_stub_literal:
+        lines.append("")
+
     contract_imports: list[str] = []
     schema_imports: list[str] = []
     if any(r.auth != "none" for r in spec.routes):
