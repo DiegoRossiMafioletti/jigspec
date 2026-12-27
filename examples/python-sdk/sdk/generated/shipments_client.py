@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: d935ffa536a1eb9fe0173fc83c8fe7532b801cb3aa2716ab98ae0b45f4a03f19
+# jigspec-spec-sha256: f666d5f685ff1f49db762adce085d2d6117dc44d7fcbcfa6ff9fa8b7a1cb8892
 """Typed Python HTTPX SDK client generated for module `shipments`."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ ShipmentStatus = Literal["created", "in_transit", "delivered"]
 
 
 class ShipmentDTO(BaseModel):
-    """Response DTO for `Shipment`."""
+    """Public response DTO for `Shipment` (excludes secret fields)."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -79,9 +79,10 @@ class ShipmentsClient:
         payload: CreateShipmentRequest,
     ) -> ShipmentDTO:
         """Call `POST /shipments`."""
+        url = "/shipments"
         response = self._client.request(
             "POST",
-            "/shipments",
+            url,
             json=payload.model_dump(mode="json"),
         )
         if response.is_error:
@@ -92,9 +93,10 @@ class ShipmentsClient:
         self,
     ) -> list[ShipmentDTO]:
         """Call `GET /shipments`."""
+        url = "/shipments"
         response = self._client.request(
             "GET",
-            "/shipments",
+            url,
         )
         if response.is_error:
             raise ApiError(response.status_code, response.text)

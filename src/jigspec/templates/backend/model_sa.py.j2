@@ -14,6 +14,7 @@ from decimal import Decimal
 
 {% endif %}
 {% set sa_imports = [] %}
+{% if needs_fk %}{% set _ = sa_imports.append("ForeignKey") %}{% endif %}
 {% for entity in entities %}
 {% for field in entity.fields %}
 {% if field.type in ("uuid", "str", "enum") and "String" not in sa_imports %}{% set _ = sa_imports.append("String") %}{% endif %}
@@ -27,7 +28,7 @@ from decimal import Decimal
 from sqlalchemy import {{ sa_imports | sort | join(", ") }}
 from sqlalchemy.orm import Mapped, mapped_column
 
-from runtime.db import Base
+from {{ runtime_pkg }}.db import Base
 {% for entity in entities %}
 
 
@@ -38,9 +39,12 @@ class {{ entity.name }}Model(Base):
 
 {% for field in entity.fields %}
 {% set col_args = [sa_column_type(field)] %}
+{% if field.foreign_key %}{% set _ = col_args.append('ForeignKey("' ~ field.foreign_key ~ '")') %}{% endif %}
 {% if field.primary_key %}{% set _ = col_args.append("primary_key=True") %}{% endif %}
+{% if field.index %}{% set _ = col_args.append("index=True") %}{% endif %}
+{% if field.unique %}{% set _ = col_args.append("unique=True") %}{% endif %}
 {% if not field.primary_key %}{% set _ = col_args.append("nullable=" ~ ("False" if field.required else "True")) %}{% endif %}
-{% if field.default is not none %}{% set _ = col_args.append("default=" ~ (field.default | tojson)) %}{% endif %}
+{% if field.default is not none %}{% set _ = col_args.append("default=" ~ (field.default | py_repr)) %}{% endif %}
 {% set py_t = "str" if field.type == "enum" else py_type(field) %}
 {% if not field.required and not field.primary_key %}{% set py_t = py_t ~ " | None" %}{% endif %}
     {{ field.name }}: Mapped[{{ py_t }}] = mapped_column({{ col_args | join(", ") }})

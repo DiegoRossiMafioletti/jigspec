@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: c235dbd700bfd96d1970b6bc8dc1ca4a18cbc61fa4981ce3459a1828e3960f5c
+# jigspec-spec-sha256: b6a81e7e19205e44e3ec1e13bd0c64e3241c67824799da4db80085d32c5b3081
 """Pydantic v2 contract schemas for module `shipping`."""
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ShippingQuoteSchema(BaseModel):
-    """Contract schema for `ShippingQuote`."""
+    """Public contract schema for `ShippingQuote` (excludes secret fields)."""
 
     model_config = ConfigDict(from_attributes=True)
 

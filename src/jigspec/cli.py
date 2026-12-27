@@ -14,10 +14,11 @@ from rich.table import Table
 from jigspec.codegen import (
     eject_module,
     generate_code,
+    init_project,
     render_handler_stub,
 )
 from jigspec.llm_runner import LLMConfig, generate_handler_with_llm
-from jigspec.spec_schema import load_spec, resolve_project_root
+from jigspec.spec_schema import TargetName, load_spec, resolve_project_root
 from jigspec.verifier import verify_module
 
 app = typer.Typer(
@@ -26,6 +27,30 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
+
+
+@app.command("init")
+def init_cmd(
+    project_dir: Annotated[
+        Path,
+        typer.Argument(help="Target directory to initialize."),
+    ] = Path("."),
+    target: Annotated[
+        TargetName,
+        typer.Option(
+            "--target",
+            help="Default target pack for the starter spec.",
+        ),
+    ] = "python-domain",
+) -> None:
+    """Bootstrap specs/, AGENTS.md, and strict pyrightconfig.json in a project."""
+    created = init_project(project_dir, target=target)
+    if not created:
+        console.print("[yellow]Project already initialized (no files overwritten).[/yellow]")
+        return
+    console.print(f"[bold green]Initialized jigspec project[/bold green] ({target}):")
+    for path in created:
+        console.print(f"  + {path}")
 
 
 @app.command("build")

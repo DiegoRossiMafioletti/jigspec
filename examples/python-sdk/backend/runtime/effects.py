@@ -62,6 +62,17 @@ class SqlAlchemyShipmentsEffects:
             status=_to_status(record.status),
         )
 
+    def get_shipment(self, item_id: str) -> ShipmentSchema | None:
+        row = self._session.get(ShipmentModel, item_id)
+        if row is None:
+            return None
+        return ShipmentSchema(
+            id=row.id,
+            tracking_ref=row.tracking_ref,
+            weight_kg=Decimal(row.weight_kg),
+            status=_to_status(row.status),
+        )
+
     def list_shipments(self) -> list[ShipmentSchema]:
         rows = self._session.scalars(select(ShipmentModel)).all()
         return [
@@ -73,6 +84,14 @@ class SqlAlchemyShipmentsEffects:
             )
             for row in rows
         ]
+
+    def delete_shipment(self, item_id: str) -> bool:
+        row = self._session.get(ShipmentModel, item_id)
+        if row is None:
+            return False
+        self._session.delete(row)
+        self._session.flush()
+        return True
 
     def publish_event(self, topic: str, payload: dict[str, object]) -> None:
         self._bus.publish(topic, payload)

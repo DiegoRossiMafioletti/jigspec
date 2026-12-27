@@ -63,6 +63,17 @@ class SqlAlchemyOrdersEffects:
             status=_to_order_status(record.status),
         )
 
+    def get_order(self, item_id: str) -> OrderSchema | None:
+        row = self._session.get(OrderModel, item_id)
+        if row is None:
+            return None
+        return OrderSchema(
+            id=row.id,
+            customer_id=row.customer_id,
+            total=row.total,
+            status=_to_order_status(row.status),
+        )
+
     def list_orders(self) -> list[OrderSchema]:
         rows = self._session.scalars(select(OrderModel)).all()
         return [
@@ -74,6 +85,14 @@ class SqlAlchemyOrdersEffects:
             )
             for row in rows
         ]
+
+    def delete_order(self, item_id: str) -> bool:
+        row = self._session.get(OrderModel, item_id)
+        if row is None:
+            return False
+        self._session.delete(row)
+        self._session.flush()
+        return True
 
     def publish_event(self, topic: str, payload: dict[str, object]) -> None:
         self._bus.publish(topic, payload)

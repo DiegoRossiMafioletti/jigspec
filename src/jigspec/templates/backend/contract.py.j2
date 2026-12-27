@@ -1,20 +1,65 @@
 # AUTO-GENERATED — DO NOT EDIT
 # jigspec-spec-sha256: {{ spec_sha256 }}
-"""Effect Protocols and in-memory Fakes for module `{{ module }}`."""
+"""Effect Protocols, domain errors, auth actor, and in-memory Fakes for `{{ module }}`."""
 
 from __future__ import annotations
 
-{% if "evt.publish" in all_effects %}
+{% if "evt.publish" in all_effects or needs_auth %}
 from dataclasses import dataclass
 {% endif %}
+{% if needs_datetime_in_contract %}
+from datetime import datetime
+{% endif %}
+{% if needs_decimal_in_contract %}
+from decimal import Decimal
+{% endif %}
+{% if needs_auth %}
+from typing import Literal, Protocol
+{% else %}
 from typing import Protocol
+{% endif %}
 {% if "db.tx" in all_effects or "db.read" in all_effects %}
 
-from generated.{{ module }}.schema import (
+from {{ gen_pkg }}.schema import (
 {% for entity in entities %}
     {{ entity.name }}Schema,
 {% endfor %}
 )
+{% endif %}
+
+
+class DomainError(Exception):
+    """Base HTTP-agnostic domain error raised by handlers."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+class NotFoundError(DomainError):
+    """Raised when a requested resource does not exist (mapped to HTTP 404)."""
+
+
+class ConflictError(DomainError):
+    """Raised when an operation violates a uniqueness or state rule (mapped to HTTP 409)."""
+
+
+class ForbiddenError(DomainError):
+    """Raised when an actor lacks permission for a resource (mapped to HTTP 403)."""
+
+
+class ValidationDomainError(DomainError):
+    """Raised when a business validation rule fails (mapped to HTTP 400)."""
+{% if needs_auth %}
+
+
+@dataclass(frozen=True)
+class Actor:
+    """Authenticated principal injected into protected route handlers."""
+
+    subject_id: str
+    tenant_id: str
+    role: Literal["user", "admin"] = "user"
 {% endif %}
 {% if "evt.publish" in all_effects %}
 
@@ -36,14 +81,30 @@ class {{ route.name | pascal }}Effects(Protocol):
 {% for entity in entities %}
     def save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
 
-    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]: ...
+    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None: ...
+
+    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
+
+    def delete_{{ entity.name | snake }}(self, item_id: str) -> bool: ...
+{% for lf in entity.lookup_fields %}
+{% set lf_field = entity.field_map()[lf] %}
+
+    def find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+{% endfor %}
 {% endfor %}
     def commit(self) -> None: ...
 
     def rollback(self) -> None: ...
 {% elif "db.read" in route.effects %}
 {% for entity in entities %}
-    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]: ...
+    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None: ...
+
+    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
+{% for lf in entity.lookup_fields %}
+{% set lf_field = entity.field_map()[lf] %}
+
+    def find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+{% endfor %}
 {% endfor %}
 {% endif %}
 {% if "evt.publish" in route.effects %}
@@ -62,14 +123,30 @@ class {{ module_pascal }}Effects(Protocol):
 {% for entity in entities %}
     def save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema: ...
 
-    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]: ...
+    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None: ...
+
+    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
+
+    def delete_{{ entity.name | snake }}(self, item_id: str) -> bool: ...
+{% for lf in entity.lookup_fields %}
+{% set lf_field = entity.field_map()[lf] %}
+
+    def find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+{% endfor %}
 {% endfor %}
     def commit(self) -> None: ...
 
     def rollback(self) -> None: ...
 {% elif "db.read" in all_effects %}
 {% for entity in entities %}
-    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]: ...
+    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None: ...
+
+    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]: ...
+{% for lf in entity.lookup_fields %}
+{% set lf_field = entity.field_map()[lf] %}
+
+    def find_{{ entity.name | snake }}_by_{{ lf }}(self, value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }}) -> {{ entity.name }}Schema | None: ...
+{% endfor %}
 {% endfor %}
 {% endif %}
 {% if "evt.publish" in all_effects %}
@@ -86,7 +163,7 @@ class Fake{{ module_pascal }}Effects:
     def __init__(self) -> None:
 {% if "db.tx" in all_effects or "db.read" in all_effects %}
 {% for entity in entities %}
-        self.saved_{{ entity.name | snake }}s: list[{{ entity.name }}Schema] = []
+        self.saved_{{ entity.table }}: list[{{ entity.name }}Schema] = []
 {% endfor %}
 {% endif %}
 {% if "db.tx" in all_effects %}
@@ -101,13 +178,43 @@ class Fake{{ module_pascal }}Effects:
 {% endif %}
 {% if "db.tx" in all_effects %}
 {% for entity in entities %}
+{% set pk = (entity.fields | selectattr("primary_key") | list | first).name %}
 
     def save_{{ entity.name | snake }}(self, item: {{ entity.name }}Schema) -> {{ entity.name }}Schema:
-        self.saved_{{ entity.name | snake }}s.append(item)
+        for idx, existing in enumerate(self.saved_{{ entity.table }}):
+            if existing.{{ pk }} == item.{{ pk }}:
+                self.saved_{{ entity.table }}[idx] = item
+                return item
+        self.saved_{{ entity.table }}.append(item)
         return item
 
-    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]:
-        return list(self.saved_{{ entity.name | snake }}s)
+    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None:
+        for existing in self.saved_{{ entity.table }}:
+            if str(existing.{{ pk }}) == item_id:
+                return existing
+        return None
+
+    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]:
+        return list(self.saved_{{ entity.table }})
+
+    def delete_{{ entity.name | snake }}(self, item_id: str) -> bool:
+        for idx, existing in enumerate(self.saved_{{ entity.table }}):
+            if str(existing.{{ pk }}) == item_id:
+                del self.saved_{{ entity.table }}[idx]
+                return True
+        return False
+{% for lf in entity.lookup_fields %}
+{% set lf_field = entity.field_map()[lf] %}
+
+    def find_{{ entity.name | snake }}_by_{{ lf }}(
+        self,
+        value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
+    ) -> {{ entity.name }}Schema | None:
+        for existing in self.saved_{{ entity.table }}:
+            if existing.{{ lf }} == value:
+                return existing
+        return None
+{% endfor %}
 {% endfor %}
 
     def commit(self) -> None:
@@ -117,9 +224,28 @@ class Fake{{ module_pascal }}Effects:
         self.rolled_back = True
 {% elif "db.read" in all_effects %}
 {% for entity in entities %}
+{% set pk = (entity.fields | selectattr("primary_key") | list | first).name %}
 
-    def list_{{ entity.name | snake }}s(self) -> list[{{ entity.name }}Schema]:
-        return list(self.saved_{{ entity.name | snake }}s)
+    def get_{{ entity.name | snake }}(self, item_id: str) -> {{ entity.name }}Schema | None:
+        for existing in self.saved_{{ entity.table }}:
+            if str(existing.{{ pk }}) == item_id:
+                return existing
+        return None
+
+    def list_{{ entity.table }}(self) -> list[{{ entity.name }}Schema]:
+        return list(self.saved_{{ entity.table }})
+{% for lf in entity.lookup_fields %}
+{% set lf_field = entity.field_map()[lf] %}
+
+    def find_{{ entity.name | snake }}_by_{{ lf }}(
+        self,
+        value: {{ "str" if lf_field.type == "enum" else py_type(lf_field) }},
+    ) -> {{ entity.name }}Schema | None:
+        for existing in self.saved_{{ entity.table }}:
+            if existing.{{ lf }} == value:
+                return existing
+        return None
+{% endfor %}
 {% endfor %}
 {% endif %}
 {% if "evt.publish" in all_effects %}

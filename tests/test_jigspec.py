@@ -259,3 +259,289 @@ def test_eject_module_detaches_backend_frontend_and_sdk(tmp_path: Path) -> None:
     sdk_eject = eject_module("shipments", sdk_proj)
     assert sdk_eject.sdk_dest is not None and sdk_eject.sdk_dest.is_file()
     assert "AUTO-GENERATED" not in sdk_eject.sdk_dest.read_text(encoding="utf-8")
+
+
+def test_cli_init_bootstraps_valid_project(tmp_path: Path) -> None:
+    target_dir = tmp_path / "new_project"
+    res = runner.invoke(app, ["init", str(target_dir), "--target", "python-domain"])
+    assert res.exit_code == 0, res.output
+    assert (target_dir / "AGENTS.md").is_file()
+    assert (target_dir / "pyrightconfig.json").is_file()
+    spec_file = target_dir / "specs" / "example.spec.yaml"
+    assert spec_file.is_file()
+    spec, _ = load_spec(spec_file)
+    assert spec.module == "items"
+    assert spec.target == "python-domain"
+
+
+def test_v02_features_auth_path_query_pagination_secret_and_errors(tmp_path: Path) -> None:
+    """Verify v0.2.0 production features end-to-end: bool defaults, table pluralization,
+    optional fields, secret fields, foreign keys, auth Actor + field_matches_actor,
+    path/query params, pagination, lookup_fields, and HTTP domain error mapping.
+    """
+    project = tmp_path / "multi_tenant_app"
+    (project / "specs").mkdir(parents=True)
+    (project / "backend" / "runtime").mkdir(parents=True)
+    (project / "backend" / "handlers").mkdir(parents=True)
+
+    spec_path = project / "specs" / "branches.spec.yaml"
+    spec_path.write_text(
+        """module: branches
+version: 1
+target: fullstack-react
+
+paths:
+  backend: backend
+  frontend: frontend/src/generated/api
+
+entities:
+  - name: Branch
+    table: branches
+    lookup_fields: [code]
+    fields:
+      - name: id
+        type: uuid
+        primary_key: true
+        generated: true
+      - name: tenant_id
+        type: uuid
+        foreign_key: tenants.id
+        index: true
+      - name: code
+        type: str
+        min_length: 4
+        max_length: 20
+        unique: true
+      - name: name
+        type: str
+        min_length: 1
+        max_length: 120
+      - name: nickname
+        type: str
+        required: false
+        max_length: 80
+      - name: api_secret_hash
+        type: str
+        required: false
+        secret: true
+      - name: is_active
+        type: bool
+        default: true
+      - name: rate_pct
+        type: decimal
+        precision: 5
+        scale: 2
+        ge: 0
+        le: 100
+
+routes:
+  - name: create_branch
+    method: POST
+    path: /branches
+    status_code: 201
+    auth: admin
+    input:
+      - name: code
+        type: str
+        min_length: 4
+        max_length: 20
+      - name: name
+        type: str
+        min_length: 1
+        max_length: 120
+      - name: nickname
+        type: str
+        required: false
+        max_length: 80
+      - name: rate_pct
+        type: decimal
+        ge: 0
+        le: 100
+    output: Branch
+    effects: [db.tx]
+
+  - name: list_branches
+    method: GET
+    path: /branches
+    status_code: 200
+    auth: authenticated
+    query_params:
+      - name: skip
+        type: int
+        ge: 0
+        default: 0
+      - name: limit
+        type: int
+        ge: 1
+        le: 100
+        default: 50
+    output: Branch
+    output_many: true
+    paginated: true
+    effects: [db.read]
+
+  - name: get_branch
+    method: GET
+    path: /branches/{branch_id}
+    status_code: 200
+    auth: authenticated
+    path_params:
+      - name: branch_id
+        type: uuid
+    output: Branch
+    effects: [db.read]
+
+invariants:
+  - name: branch_active_by_default
+    route: create_branch
+    description: New branches start active
+    check:
+      kind: field_eq
+      field: is_active
+      value: true
+
+  - name: branch_belongs_to_actor_tenant
+    route: create_branch
+    description: Created branch must belong to the authenticated actor tenant
+    check:
+      kind: field_matches_actor
+      field: tenant_id
+      actor_field: tenant_id
+
+  - name: branch_rate_two_decimals
+    route: create_branch
+    description: Rate must be quantized to 2 decimal places
+    check:
+      kind: field_max_decimal_places
+      field: rate_pct
+      places: 2
+
+  - name: branch_persisted
+    route: create_branch
+    description: Branch must be persisted via db.tx
+    check:
+      kind: effect_persisted
+      entity: Branch
+""",
+        encoding="utf-8",
+    )
+
+    (project / "backend" / "runtime" / "__init__.py").write_text("", encoding="utf-8")
+    (project / "backend" / "runtime" / "db.py").write_text(
+        "from sqlalchemy.orm import DeclarativeBase\nclass Base(DeclarativeBase):\n    pass\n",
+        encoding="utf-8",
+    )
+    (project / "backend" / "runtime" / "auth.py").write_text(
+        "from generated.branches.contract import Actor\n\n"
+        "def get_current_actor() -> Actor:\n"
+        '    return Actor(subject_id="u-1", tenant_id="t-1", role="user")\n\n'
+        "def get_current_admin() -> Actor:\n"
+        '    return Actor(subject_id="a-1", tenant_id="t-1", role="admin")\n',
+        encoding="utf-8",
+    )
+    (project / "backend" / "runtime" / "effects.py").write_text(
+        "from collections.abc import Iterator\n"
+        "from generated.branches.contract import BranchesEffects, FakeBranchesEffects\n\n"
+        "def get_branches_effects() -> Iterator[BranchesEffects]:\n"
+        "    yield FakeBranchesEffects()\n",
+        encoding="utf-8",
+    )
+    (project / "backend" / "handlers" / "__init__.py").write_text("", encoding="utf-8")
+    (project / "backend" / "handlers" / "branches.py").write_text(
+        '''"""Multi-tenant branch handlers."""
+
+from __future__ import annotations
+
+from decimal import ROUND_HALF_UP, Decimal
+from uuid import uuid4
+
+from generated.branches.contract import (
+    Actor,
+    ConflictError,
+    CreateBranchEffects,
+    ForbiddenError,
+    GetBranchEffects,
+    ListBranchesEffects,
+    NotFoundError,
+)
+from generated.branches.schema import BranchPage, BranchSchema, CreateBranchInput
+
+_CENT = Decimal("0.01")
+
+
+def handle_create_branch(
+    payload: CreateBranchInput,
+    actor: Actor,
+    effects: CreateBranchEffects,
+) -> BranchSchema:
+    existing = effects.find_branch_by_code(payload.code)
+    if existing is not None:
+        raise ConflictError(f"Branch code {payload.code} already exists")
+    branch = BranchSchema(
+        id=str(uuid4()),
+        tenant_id=actor.tenant_id,
+        code=payload.code,
+        name=payload.name,
+        nickname=payload.nickname,
+        is_active=True,
+        rate_pct=payload.rate_pct.quantize(_CENT, rounding=ROUND_HALF_UP),
+    )
+    return effects.save_branch(branch)
+
+
+def handle_list_branches(
+    skip: int,
+    limit: int,
+    actor: Actor,
+    effects: ListBranchesEffects,
+) -> BranchPage:
+    owned = [b for b in effects.list_branches() if b.tenant_id == actor.tenant_id]
+    return BranchPage(
+        items=owned[skip : skip + limit],
+        total=len(owned),
+        skip=skip,
+        limit=limit,
+    )
+
+
+def handle_get_branch(
+    branch_id: str,
+    actor: Actor,
+    effects: GetBranchEffects,
+) -> BranchSchema:
+    branch = effects.get_branch(branch_id)
+    if branch is None:
+        raise NotFoundError("Branch not found")
+    if branch.tenant_id != actor.tenant_id:
+        raise ForbiddenError("Branch belongs to another tenant")
+    return branch
+''',
+        encoding="utf-8",
+    )
+
+    spec, _ = load_spec(spec_path)
+    cg = generate_code(spec, spec_path)
+
+    # Confirm secret field exists in SQLAlchemy Model, but NEVER in Pydantic Schema or TS client
+    model_src = (cg.generated_dir / "model.py").read_text(encoding="utf-8")
+    schema_src = (cg.generated_dir / "schema.py").read_text(encoding="utf-8")
+    assert cg.frontend_file is not None
+    ts_src = cg.frontend_file.read_text(encoding="utf-8")
+
+    assert "api_secret_hash" in model_src
+    assert 'ForeignKey("tenants.id")' in model_src
+    assert "Numeric(5, 2)" in model_src
+    assert "default=True" in model_src
+    assert "api_secret_hash" not in schema_src
+    assert "api_secret_hash" not in ts_src
+    assert "BranchPage" in schema_src
+    assert "BranchPage" in ts_src
+
+    verification = verify_module(
+        module="branches",
+        backend_root=project / "backend",
+        project_root=project,
+    )
+    assert verification.ok, verification.to_compact_json()
+    assert verification.stage == "passed"
+

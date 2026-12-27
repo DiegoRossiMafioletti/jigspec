@@ -13,11 +13,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
 
-from generated.{{ module }}.contract import {{ module_pascal }}Effects
+from {{ gen_pkg }}.contract import {{ module_pascal }}Effects
 {% if create_route and create_route.input %}
-from generated.{{ module }}.schema import {{ create_route.name | pascal }}Input
+from {{ gen_pkg }}.schema import {{ create_route.name | pascal }}Input
 {% endif %}
-from handlers.{{ module }} import (
+from {{ handlers_pkg }} import (
 {% set handler_names = [] %}
 {% if create_route %}{% set _ = handler_names.append("handle_" ~ create_route.name) %}{% endif %}
 {% if list_route %}{% set _ = handler_names.append("handle_" ~ list_route.name) %}{% endif %}
@@ -25,7 +25,7 @@ from handlers.{{ module }} import (
     {{ name }},
 {% endfor %}
 )
-from runtime.effects import get_{{ module }}_effects
+from {{ runtime_pkg }}.effects import get_{{ module }}_effects
 
 _TEMPLATES_DIR = Path(__file__).resolve().parent / "templates"
 # Starlette Jinja2Templates enables HTML autoescaping by default for .html templates.

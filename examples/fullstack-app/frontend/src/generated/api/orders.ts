@@ -1,5 +1,5 @@
 // AUTO-GENERATED — DO NOT EDIT
-// jigspec-spec-sha256: 3d9145bdd6a7d69ae6170e920f891450b35cd23377db7576cefbfce1f3dd347c
+// jigspec-spec-sha256: d7f109a54792e24f12fab6ef32cdaf1e1f2e7de16a057ca64b59c5f2a4a3f870
 
 export type OrderStatus = "pending" | "paid" | "cancelled";
 
@@ -34,7 +34,8 @@ export async function createOrder(
   input: CreateOrderInput,
   baseUrl: string = DEFAULT_BASE_URL,
 ): Promise<Order> {
-  const response = await fetch(`${baseUrl}/orders`, {
+  const url = `${baseUrl}/orders`;
+  const response = await fetch(url, {
     method: "POST",
     headers: {
       Accept: "application/json",
@@ -54,7 +55,8 @@ export async function createOrder(
 export async function listOrders(
   baseUrl: string = DEFAULT_BASE_URL,
 ): Promise<Order[]> {
-  const response = await fetch(`${baseUrl}/orders`, {
+  const url = `${baseUrl}/orders`;
+  const response = await fetch(url, {
     method: "GET",
     headers: {
       Accept: "application/json",

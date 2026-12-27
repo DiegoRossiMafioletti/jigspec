@@ -16,18 +16,20 @@ from typing import Literal
 {% if needs_datetime_in_tests or needs_decimal_in_tests or needs_literal_in_tests %}
 
 {% endif %}
-{% set has_input_invariants = namespace(value=false) %}
+{% set has_given_invariants = namespace(value=false) %}
 {% for route in routes %}
-{% if invariants_by_route[route.name] and route.input %}
-{% set has_input_invariants.value = true %}
+{% if invariants_by_route[route.name] and (route.input or route.path_params or route.query_params or route.auth != "none") %}
+{% set has_given_invariants.value = true %}
 {% endif %}
 {% endfor %}
-{% if has_input_invariants.value %}
+{% if has_given_invariants.value %}
 from hypothesis import given, settings
 from hypothesis import strategies as st
 {% endif %}
 
-from generated.{{ module }}.contract import Fake{{ module_pascal }}Effects
+{% set test_contract_imports = ["Fake" ~ module_pascal ~ "Effects"] %}
+{% if needs_auth_in_tests %}{% set _ = test_contract_imports.append("Actor") %}{% endif %}
+from {{ gen_pkg }}.contract import {{ test_contract_imports | sort | join(", ") }}
 {% set input_routes = [] %}
 {% for route in routes %}
 {% if invariants_by_route[route.name] and route.input %}
@@ -35,13 +37,13 @@ from generated.{{ module }}.contract import Fake{{ module_pascal }}Effects
 {% endif %}
 {% endfor %}
 {% if input_routes %}
-from generated.{{ module }}.schema import (
+from {{ gen_pkg }}.schema import (
 {% for route in input_routes %}
     {{ route.name | pascal }}Input,
 {% endfor %}
 )
 {% endif %}
-from handlers.{{ module }} import (
+from {{ handlers_pkg }} import (
 {% for route in routes %}
 {% if invariants_by_route[route.name] %}
     handle_{{ route.name }},
@@ -51,28 +53,64 @@ from handlers.{{ module }} import (
 {% for route in routes %}
 {% set route_invs = invariants_by_route[route.name] %}
 {% if route_invs %}
+{% set needs_given = (route.input or route.path_params or route.query_params or route.auth != "none") %}
+{% set call_args = [] %}
+{% for pp in route.path_params %}{% set _ = call_args.append(pp.name) %}{% endfor %}
+{% if route.input %}{% set _ = call_args.append("payload") %}{% endif %}
+{% for qp in route.query_params %}{% set _ = call_args.append(qp.name) %}{% endfor %}
+{% if route.auth != "none" %}{% set _ = call_args.append("actor") %}{% endif %}
+{% set _ = call_args.append("effects") %}
 
 
-{% if route.input %}
+{% if needs_given %}
 @settings(max_examples=50, derandomize=True, database=None)
 @given(
+{% for pp in route.path_params %}
+    {{ pp.name }}={{ hypothesis_strategy(pp) }},
+{% endfor %}
 {% for field in route.input %}
     {{ field.name }}={{ hypothesis_strategy(field) }},
 {% endfor %}
+{% for qp in route.query_params %}
+    {{ qp.name }}={{ hypothesis_strategy(qp) }},
+{% endfor %}
+{% if route.auth != "none" %}
+    actor_subject_id=st.uuids().map(str),
+    actor_tenant_id=st.uuids().map(str),
+{% endif %}
 )
 def test_{{ route.name }}_invariants(
-{% for field in route.input %}
-    {{ field.name }}: {{ py_type(field) }},
+{% for pp in route.path_params %}
+    {{ pp.name }}: {{ py_type(pp) }},
 {% endfor %}
+{% for field in route.input %}
+    {{ field.name }}: {{ py_type(field) if field.required else (py_type(field) ~ " | None") }},
+{% endfor %}
+{% for qp in route.query_params %}
+    {{ qp.name }}: {{ py_type(qp) if qp.required else (py_type(qp) ~ " | None") }},
+{% endfor %}
+{% if route.auth != "none" %}
+    actor_subject_id: str,
+    actor_tenant_id: str,
+{% endif %}
 ) -> None:
     """Verify all declared invariants for `{{ route.method }} {{ route.path }}`."""
+{% if route.input %}
     payload = {{ route.name | pascal }}Input(
 {% for field in route.input %}
         {{ field.name }}={{ field.name }},
 {% endfor %}
     )
+{% endif %}
+{% if route.auth != "none" %}
+    actor = Actor(
+        subject_id=actor_subject_id,
+        tenant_id=actor_tenant_id,
+        role={{ ("admin" if route.auth == "admin" else "user") | py_repr }},
+    )
+{% endif %}
     effects = Fake{{ module_pascal }}Effects()
-    result = handle_{{ route.name }}(payload, effects)
+    result = handle_{{ route.name }}({{ call_args | join(", ") }})
 {% else %}
 def test_{{ route.name }}_invariants() -> None:
     """Verify all declared invariants for `{{ route.method }} {{ route.path }}`."""
@@ -90,11 +128,15 @@ def test_{{ route.name }}_invariants() -> None:
         "Invariant '{{ inv.name }}' violated"
     )
 {% elif inv.check.kind == "field_eq" %}
-    assert result.{{ inv.check.field }} == {{ inv.check.value | tojson }}, (
+    assert result.{{ inv.check.field }} == {{ inv.check.value | py_repr }}, (
         "Invariant '{{ inv.name }}' violated"
     )
 {% elif inv.check.kind == "field_matches_input" %}
     assert result.{{ inv.check.field }} == payload.{{ inv.check.input_field }}, (
+        "Invariant '{{ inv.name }}' violated"
+    )
+{% elif inv.check.kind == "field_matches_actor" %}
+    assert result.{{ inv.check.field }} == actor.{{ inv.check.actor_field }}, (
         "Invariant '{{ inv.name }}' violated"
     )
 {% elif inv.check.kind == "field_gte_input" %}
@@ -112,11 +154,13 @@ def test_{{ route.name }}_invariants() -> None:
     ), "Invariant '{{ inv.name }}' violated"
 {% elif inv.check.kind == "idempotent" %}
     repeat_effects = Fake{{ module_pascal }}Effects()
-{% if route.input %}
-    repeat_result = handle_{{ route.name }}(payload, repeat_effects)
-{% else %}
-    repeat_result = handle_{{ route.name }}(repeat_effects)
-{% endif %}
+{% set repeat_args = [] %}
+{% for pp in route.path_params %}{% set _ = repeat_args.append(pp.name) %}{% endfor %}
+{% if route.input %}{% set _ = repeat_args.append("payload") %}{% endif %}
+{% for qp in route.query_params %}{% set _ = repeat_args.append(qp.name) %}{% endfor %}
+{% if route.auth != "none" %}{% set _ = repeat_args.append("actor") %}{% endif %}
+{% set _ = repeat_args.append("repeat_effects") %}
+    repeat_result = handle_{{ route.name }}({{ repeat_args | join(", ") }})
     assert result == repeat_result, (
         "Invariant '{{ inv.name }}' violated"
     )
@@ -129,11 +173,11 @@ def test_{{ route.name }}_invariants() -> None:
 {% set pk = (ent.fields | selectattr("primary_key") | list | first).name %}
     assert any(
         saved.{{ pk }} == result.{{ pk }}
-        for saved in effects.saved_{{ inv.check.entity | snake }}s
+        for saved in effects.saved_{{ ent.table }}
     ), "Invariant '{{ inv.name }}' violated"
 {% elif inv.check.kind == "effect_event_published" %}
     assert any(
-        evt.topic == {{ inv.check.topic | tojson }}
+        evt.topic == {{ inv.check.topic | py_repr }}
         for evt in effects.published_events
     ), "Invariant '{{ inv.name }}' violated"
 {% endif %}

@@ -153,9 +153,13 @@ source .venv/bin/activate
 uv pip install -e ".[all]"
 ```
 
-### 2. Build and verify all 4 target examples (offline `--no-llm` mode)
+### 2. Initialize a project or build the 4 reference examples (`--no-llm`)
 
 ```bash
+# Bootstrap a new or existing repo (specs/, AGENTS.md, pyrightconfig.json)
+jigspec init ./my-service --target python-domain
+
+# Build & verify the 4 built-in reference examples
 jigspec build examples/fullstack-app/specs/orders.spec.yaml --no-llm
 jigspec build examples/python-ssr/specs/tasks.spec.yaml --no-llm
 jigspec build examples/python-domain/specs/shipping.spec.yaml --no-llm
@@ -164,6 +168,12 @@ jigspec build examples/python-sdk/specs/shipments.spec.yaml --no-llm
 # Verify only (compact JSON output for agents/CI)
 jigspec verify examples/python-domain/specs/shipping.spec.yaml --json
 ```
+
+### What `.spec.yaml` Supports (`v0.2.0`)
+- **Fields & ORM:** `uuid`, `str`, `int`, `float`, `decimal` (`precision`/`scale`), `bool`, `datetime`, `enum`, `required: false`, `secret: true` (persisted in ORM, excluded from public API schemas and TS/SDK clients), `foreign_key`, `index`, `unique`, and `lookup_fields` (`find_<entity>_by_<field>`).
+- **Routes & Auth:** `GET`/`POST`/`PUT`/`PATCH`/`DELETE`/`CALL`, `path_params`, `query_params`, `paginated: true` (`<Entity>Page`), and `auth: none | authenticated | admin` injecting a typed `Actor` principal (`field_matches_actor` invariant).
+- **Domain Errors (HTTP-agnostic):** handlers raise `NotFoundError` (`404`), `ConflictError` (`409`), `ForbiddenError` (`403`), or `ValidationDomainError` (`400`) without importing FastAPI; generated routers roll back transactions and map status codes automatically.
+- **Incremental Adoption:** configure `paths.import_prefix` (e.g., `app`) to drop generated modules straight into an existing package layout.
 
 ### 3. Run with an LLM (OpenAI Cloud or local Ollama)
 

@@ -51,6 +51,17 @@ class SqlAlchemyTasksEffects:
             status=_to_status(record.status),
         )
 
+    def get_task(self, item_id: str) -> TaskSchema | None:
+        row = self._session.get(TaskModel, item_id)
+        if row is None:
+            return None
+        return TaskSchema(
+            id=row.id,
+            title=row.title,
+            priority=_to_priority(row.priority),
+            status=_to_status(row.status),
+        )
+
     def list_tasks(self) -> list[TaskSchema]:
         rows = self._session.scalars(select(TaskModel)).all()
         return [
@@ -62,6 +73,14 @@ class SqlAlchemyTasksEffects:
             )
             for row in rows
         ]
+
+    def delete_task(self, item_id: str) -> bool:
+        row = self._session.get(TaskModel, item_id)
+        if row is None:
+            return False
+        self._session.delete(row)
+        self._session.flush()
+        return True
 
     def commit(self) -> None:
         self._session.commit()

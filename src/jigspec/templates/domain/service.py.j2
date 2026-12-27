@@ -5,10 +5,11 @@
 from __future__ import annotations
 
 {% set contract_imports = ["Fake" ~ module_pascal ~ "Effects"] %}
+{% if needs_auth %}{% set _ = contract_imports.append("Actor") %}{% endif %}
 {% for route in routes %}
 {% set _ = contract_imports.append((route.name | pascal) ~ "Effects") %}
 {% endfor %}
-from generated.{{ module }}.contract import (
+from {{ gen_pkg }}.contract import (
 {% for name in contract_imports | sort %}
     {{ name }},
 {% endfor %}
@@ -16,27 +17,49 @@ from generated.{{ module }}.contract import (
 {% set schema_imports = [] %}
 {% for entity in entities %}
 {% if (entity.name ~ "Schema") not in schema_imports %}{% set _ = schema_imports.append(entity.name ~ "Schema") %}{% endif %}
+{% if entity.name in paginated_entities %}{% set _ = schema_imports.append(entity.name ~ "Page") %}{% endif %}
 {% endfor %}
 {% for route in routes %}
 {% if route.input %}{% set _ = schema_imports.append((route.name | pascal) ~ "Input") %}{% endif %}
 {% endfor %}
-from generated.{{ module }}.schema import (
+from {{ gen_pkg }}.schema import (
 {% for name in schema_imports | sort %}
     {{ name }},
 {% endfor %}
 )
-from handlers.{{ module }} import (
+from {{ handlers_pkg }} import (
 {% for route in routes %}
     handle_{{ route.name }},
 {% endfor %}
 )
 {% for route in routes %}
-{% set ret_type = ("list[" ~ route.output ~ "Schema]") if route.output_many else (route.output ~ "Schema") %}
+{% if route.paginated %}
+{% set ret_type = route.output ~ "Page" %}
+{% elif route.output_many %}
+{% set ret_type = "list[" ~ route.output ~ "Schema]" %}
+{% else %}
+{% set ret_type = route.output ~ "Schema" %}
+{% endif %}
+{% set call_args = [] %}
+{% for pp in route.path_params %}{% set _ = call_args.append(pp.name) %}{% endfor %}
+{% if route.input %}{% set _ = call_args.append("payload") %}{% endif %}
+{% for qp in route.query_params %}{% set _ = call_args.append(qp.name) %}{% endfor %}
+{% if route.auth != "none" %}{% set _ = call_args.append("actor") %}{% endif %}
+{% set _ = call_args.append("active_effects") %}
 
 
 def run_{{ route.name }}(
+{% for pp in route.path_params %}
+    {{ pp.name }}: {{ py_type(pp) }},
+{% endfor %}
 {% if route.input %}
     payload: {{ route.name | pascal }}Input,
+{% endif %}
+{% for qp in route.query_params %}
+    {{ qp.name }}: {{ py_type(qp) if qp.required else (py_type(qp) ~ " | None") }},
+{% endfor %}
+{% if route.auth != "none" %}
+    actor: Actor,
 {% endif %}
     effects: {{ route.name | pascal }}Effects | None = None,
 ) -> {{ ret_type }}:
@@ -44,9 +67,5 @@ def run_{{ route.name }}(
     active_effects: {{ route.name | pascal }}Effects = (
         effects if effects is not None else Fake{{ module_pascal }}Effects()
     )
-{% if route.input %}
-    return handle_{{ route.name }}(payload, active_effects)
-{% else %}
-    return handle_{{ route.name }}(active_effects)
-{% endif %}
+    return handle_{{ route.name }}({{ call_args | join(", ") }})
 {% endfor %}

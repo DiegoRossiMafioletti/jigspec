@@ -1,14 +1,20 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: d935ffa536a1eb9fe0173fc83c8fe7532b801cb3aa2716ab98ae0b45f4a03f19
-"""FastAPI router with automatic transaction lifecycle for module `shipments`."""
+# jigspec-spec-sha256: f666d5f685ff1f49db762adce085d2d6117dc44d7fcbcfa6ff9fa8b7a1cb8892
+"""FastAPI router with automatic transaction lifecycle & domain error mapping."""
 
 from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
-from generated.shipments.contract import ShipmentsEffects
+from generated.shipments.contract import (
+    ConflictError,
+    ForbiddenError,
+    NotFoundError,
+    ShipmentsEffects,
+    ValidationDomainError,
+)
 from generated.shipments.schema import (
     CreateShipmentInput,
     ShipmentSchema,
@@ -36,6 +42,18 @@ def create_shipment_endpoint(
         result = handle_create_shipment(payload, effects)
         effects.commit()
         return result
+    except NotFoundError as exc:
+        effects.rollback()
+        raise HTTPException(status_code=404, detail=exc.detail) from exc
+    except ConflictError as exc:
+        effects.rollback()
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
+    except ForbiddenError as exc:
+        effects.rollback()
+        raise HTTPException(status_code=403, detail=exc.detail) from exc
+    except ValidationDomainError as exc:
+        effects.rollback()
+        raise HTTPException(status_code=400, detail=exc.detail) from exc
     except Exception:
         effects.rollback()
         raise
@@ -50,4 +68,14 @@ def create_shipment_endpoint(
 def list_shipments_endpoint(
     effects: Annotated[ShipmentsEffects, Depends(get_shipments_effects)],
 ) -> list[ShipmentSchema]:
-    return handle_list_shipments(effects)
+    try:
+        result = handle_list_shipments(effects)
+        return result
+    except NotFoundError as exc:
+        raise HTTPException(status_code=404, detail=exc.detail) from exc
+    except ConflictError as exc:
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
+    except ForbiddenError as exc:
+        raise HTTPException(status_code=403, detail=exc.detail) from exc
+    except ValidationDomainError as exc:
+        raise HTTPException(status_code=400, detail=exc.detail) from exc

@@ -1,36 +1,77 @@
 # AUTO-GENERATED — DO NOT EDIT
 # jigspec-spec-sha256: {{ spec_sha256 }}
-"""FastAPI router with automatic transaction lifecycle for module `{{ module }}`."""
+"""FastAPI router with automatic transaction lifecycle & domain error mapping."""
 
 from __future__ import annotations
 
-from typing import Annotated
+{% set route_has_dt = namespace(value=false) %}
+{% set route_has_dec = namespace(value=false) %}
+{% set typing_names = ["Annotated"] %}
+{% for route in routes %}
+{% for f in route.path_params + route.query_params %}
+{% if f.type == "datetime" %}{% set route_has_dt.value = true %}{% endif %}
+{% if f.type == "decimal" %}{% set route_has_dec.value = true %}{% endif %}
+{% if f.type == "enum" and "Literal" not in typing_names %}{% set _ = typing_names.append("Literal") %}{% endif %}
+{% endfor %}
+{% endfor %}
+{% if route_has_dt.value %}
+from datetime import datetime
+{% endif %}
+{% if route_has_dec.value %}
+from decimal import Decimal
+{% endif %}
+from typing import {{ typing_names | sort | join(", ") }}
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 
-from generated.{{ module }}.contract import {{ module_pascal }}Effects
+{% set contract_names = ["ConflictError", "ForbiddenError", "NotFoundError", module_pascal ~ "Effects", "ValidationDomainError"] %}
+{% if needs_auth %}{% set _ = contract_names.append("Actor") %}{% endif %}
+from {{ gen_pkg }}.contract import (
+{% for name in contract_names | sort %}
+    {{ name }},
+{% endfor %}
+)
 {% set schema_names = [] %}
 {% for entity in entities %}
 {% if (entity.name ~ "Schema") not in schema_names %}{% set _ = schema_names.append(entity.name ~ "Schema") %}{% endif %}
+{% if entity.name in paginated_entities %}{% set _ = schema_names.append(entity.name ~ "Page") %}{% endif %}
 {% endfor %}
 {% for route in routes %}
 {% if route.input %}{% set _ = schema_names.append((route.name | pascal) ~ "Input") %}{% endif %}
 {% endfor %}
-from generated.{{ module }}.schema import (
+from {{ gen_pkg }}.schema import (
 {% for name in schema_names | sort %}
     {{ name }},
 {% endfor %}
 )
-from handlers.{{ module }} import (
+from {{ handlers_pkg }} import (
 {% for route in routes %}
     handle_{{ route.name }},
 {% endfor %}
 )
-from runtime.effects import get_{{ module }}_effects
+{% if needs_auth %}
+{% set auth_deps = [] %}
+{% if needs_user_auth %}{% set _ = auth_deps.append("get_current_actor") %}{% endif %}
+{% if needs_admin_auth %}{% set _ = auth_deps.append("get_current_admin") %}{% endif %}
+from {{ runtime_pkg }}.auth import {{ auth_deps | sort | join(", ") }}
+{% endif %}
+from {{ runtime_pkg }}.effects import get_{{ module }}_effects
 
 router = APIRouter(tags=["{{ module }}"])
 {% for route in routes %}
-{% set ret_type = ("list[" ~ route.output ~ "Schema]") if route.output_many else (route.output ~ "Schema") %}
+{% if route.paginated %}
+{% set ret_type = route.output ~ "Page" %}
+{% elif route.output_many %}
+{% set ret_type = "list[" ~ route.output ~ "Schema]" %}
+{% else %}
+{% set ret_type = route.output ~ "Schema" %}
+{% endif %}
+{% set call_args = [] %}
+{% for pp in route.path_params %}{% set _ = call_args.append(pp.name) %}{% endfor %}
+{% if route.input %}{% set _ = call_args.append("payload") %}{% endif %}
+{% for qp in route.query_params %}{% set _ = call_args.append(qp.name) %}{% endfor %}
+{% if route.auth != "none" %}{% set _ = call_args.append("actor") %}{% endif %}
+{% set _ = call_args.append("effects") %}
 
 
 @router.{{ route.method | lower }}(
@@ -42,28 +83,58 @@ router = APIRouter(tags=["{{ module }}"])
 {% endif %}
 )
 def {{ route.name }}_endpoint(
+{% for pp in route.path_params %}
+    {{ pp.name }}: {{ py_type(pp) }},
+{% endfor %}
 {% if route.input %}
     payload: {{ route.name | pascal }}Input,
 {% endif %}
-    effects: Annotated[{{ module_pascal }}Effects, Depends(get_{{ module }}_effects)],
-) -> {{ ret_type }}:
-{% if "db.tx" in route.effects %}
-    try:
-{% if route.input %}
-        result = handle_{{ route.name }}(payload, effects)
-{% else %}
-        result = handle_{{ route.name }}(effects)
+{% if route.auth == "admin" %}
+    actor: Annotated[Actor, Depends(get_current_admin)],
+{% elif route.auth == "authenticated" %}
+    actor: Annotated[Actor, Depends(get_current_actor)],
 {% endif %}
+    effects: Annotated[{{ module_pascal }}Effects, Depends(get_{{ module }}_effects)],
+{% for qp in route.query_params %}
+{% set qp_t = py_type(qp) if qp.required else (py_type(qp) ~ " | None") %}
+{% if qp.default is not none %}
+    {{ qp.name }}: {{ qp_t }} = {{ qp.default | py_repr }},
+{% elif not qp.required %}
+    {{ qp.name }}: {{ qp_t }} = None,
+{% else %}
+    {{ qp.name }}: {{ qp_t }},
+{% endif %}
+{% endfor %}
+) -> {{ ret_type }}:
+    try:
+        result = handle_{{ route.name }}({{ call_args | join(", ") }})
+{% if "db.tx" in route.effects %}
         effects.commit()
+{% endif %}
         return result
+    except NotFoundError as exc:
+{% if "db.tx" in route.effects %}
+        effects.rollback()
+{% endif %}
+        raise HTTPException(status_code=404, detail=exc.detail) from exc
+    except ConflictError as exc:
+{% if "db.tx" in route.effects %}
+        effects.rollback()
+{% endif %}
+        raise HTTPException(status_code=409, detail=exc.detail) from exc
+    except ForbiddenError as exc:
+{% if "db.tx" in route.effects %}
+        effects.rollback()
+{% endif %}
+        raise HTTPException(status_code=403, detail=exc.detail) from exc
+    except ValidationDomainError as exc:
+{% if "db.tx" in route.effects %}
+        effects.rollback()
+{% endif %}
+        raise HTTPException(status_code=400, detail=exc.detail) from exc
+{% if "db.tx" in route.effects %}
     except Exception:
         effects.rollback()
         raise
-{% else %}
-{% if route.input %}
-    return handle_{{ route.name }}(payload, effects)
-{% else %}
-    return handle_{{ route.name }}(effects)
-{% endif %}
 {% endif %}
 {% endfor %}

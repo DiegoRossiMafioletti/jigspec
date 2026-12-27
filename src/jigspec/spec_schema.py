@@ -14,12 +14,17 @@ SNAKE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 PASCAL_RE = re.compile(r"^[A-Z][A-Za-z0-9]*$")
 TOPIC_RE = re.compile(r"^[a-z][a-z0-9_.-]*$")
 ROUTE_PATH_RE = re.compile(r"^/[a-zA-Z0-9_/{}-]*$")
+PATH_PARAM_RE = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 ENUM_VALUE_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+FK_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+IMPORT_PREFIX_RE = re.compile(r"^([a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*)?$")
 
 FieldType = Literal["uuid", "str", "int", "float", "decimal", "bool", "datetime", "enum"]
 EffectName = Literal["db.tx", "db.read", "evt.publish"]
 HttpMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "CALL"]
 TargetName = Literal["fullstack-react", "python-ssr", "python-domain", "python-sdk"]
+AuthLevel = Literal["none", "authenticated", "admin"]
+ActorField = Literal["subject_id", "tenant_id", "role"]
 
 
 def _validate_relative_safe_path(value: str) -> str:
@@ -39,6 +44,12 @@ class FieldSpec(BaseModel):
     primary_key: bool = False
     generated: bool = False
     required: bool = True
+    secret: bool = False
+    index: bool = False
+    unique: bool = False
+    foreign_key: str | None = None
+    precision: int | None = None
+    scale: int | None = None
     min_length: int | None = None
     max_length: int | None = None
     gt: float | None = None
@@ -53,6 +64,13 @@ class FieldSpec(BaseModel):
     def _check_name(cls, value: str) -> str:
         if not SNAKE_RE.match(value):
             raise ValueError(f"Field name must be snake_case: {value!r}")
+        return value
+
+    @field_validator("foreign_key")
+    @classmethod
+    def _check_fk(cls, value: str | None) -> str | None:
+        if value is not None and not FK_RE.match(value):
+            raise ValueError(f"foreign_key must be 'table.column' in snake_case: {value!r}")
         return value
 
     @field_validator("values")
@@ -86,21 +104,28 @@ class FieldSpec(BaseModel):
                 f"Numeric bounds only valid for int/float/decimal field {self.name!r}"
             )
 
+        if (self.precision is not None or self.scale is not None) and self.type != "decimal":
+            raise ValueError(f"precision/scale only valid for decimal field {self.name!r}")
+
         str_bounds = (self.min_length, self.max_length)
         if any(b is not None for b in str_bounds) and self.type != "str":
             raise ValueError(f"Length bounds only valid for str field {self.name!r}")
+
+        if self.primary_key and self.secret:
+            raise ValueError(f"Primary key field {self.name!r} cannot be marked secret")
 
         return self
 
 
 class EntitySpec(BaseModel):
-    """Domain entity mapped to SQLAlchemy model, Pydantic schema, and TS interface."""
+    """Domain entity mapped to SQLAlchemy model, Pydantic schema, and TS/SDK DTO."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
     table: str
     fields: list[FieldSpec] = Field(min_length=1)
+    lookup_fields: list[str] = Field(default_factory=list[str])
 
     @field_validator("name")
     @classmethod
@@ -124,20 +149,31 @@ class EntitySpec(BaseModel):
         pks = [f for f in self.fields if f.primary_key]
         if len(pks) != 1:
             raise ValueError(f"Entity {self.name!r} must define exactly one primary_key field")
+        field_names = set(names)
+        for lf in self.lookup_fields:
+            if lf not in field_names:
+                raise ValueError(
+                    f"lookup_field {lf!r} does not exist on entity {self.name!r}"
+                )
         return self
 
     def field_map(self) -> dict[str, FieldSpec]:
         return {f.name: f for f in self.fields}
 
+    def public_fields(self) -> list[FieldSpec]:
+        """Return fields exposed in API output schemas (excluding `secret: true`)."""
+        return [f for f in self.fields if not f.secret]
+
 
 class RouteInputField(BaseModel):
-    """Input field accepted by an HTTP route."""
+    """Input, path, or query field accepted by a route/operation."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str
     type: FieldType
     required: bool = True
+    default: str | int | float | bool | None = None
     min_length: int | None = None
     max_length: int | None = None
     gt: float | None = None
@@ -161,7 +197,7 @@ class RouteInputField(BaseModel):
 
 
 class RouteSpec(BaseModel):
-    """HTTP route or domain operation contract binding input, output, and permitted effects."""
+    """HTTP route or domain operation contract binding input, output, auth, and effects."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -170,9 +206,13 @@ class RouteSpec(BaseModel):
     path: str = ""
     status_code: int = 200
     summary: str = ""
+    auth: AuthLevel = "none"
+    path_params: list[RouteInputField] = Field(default_factory=list[RouteInputField])
+    query_params: list[RouteInputField] = Field(default_factory=list[RouteInputField])
     input: list[RouteInputField] = Field(default_factory=list[RouteInputField])
     output: str
     output_many: bool = False
+    paginated: bool = False
     effects: list[EffectName] = Field(default_factory=list[EffectName])
 
     @field_validator("name")
@@ -195,6 +235,17 @@ class RouteSpec(BaseModel):
             raise ValueError(f"HTTP route {self.name!r} ({self.method}) must specify a 'path'")
         if self.method == "CALL" and not self.path:
             self.path = f"/{self.name}"
+
+        # Validate path_params match placeholders in `path`
+        placeholders = PATH_PARAM_RE.findall(self.path)
+        declared = [p.name for p in self.path_params]
+        if set(placeholders) != set(declared):
+            raise ValueError(
+                f"Route {self.name!r} path placeholders {placeholders!r} "
+                f"must match path_params {declared!r}"
+            )
+        if self.paginated and not self.output_many:
+            raise ValueError(f"Route {self.name!r} sets paginated=true without output_many=true")
         return self
 
     @field_validator("status_code")
@@ -231,6 +282,13 @@ class FieldMatchesInputCheck(BaseModel):
     kind: Literal["field_matches_input"]
     field: str
     input_field: str
+
+
+class FieldMatchesActorCheck(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["field_matches_actor"]
+    field: str
+    actor_field: ActorField
 
 
 class FieldGteInputCheck(BaseModel):
@@ -289,6 +347,7 @@ InvariantCheck = Annotated[
     | FieldGteCheck
     | FieldEqCheck
     | FieldMatchesInputCheck
+    | FieldMatchesActorCheck
     | FieldGteInputCheck
     | FieldLteInputCheck
     | FieldMaxDecimalPlacesCheck
@@ -319,18 +378,26 @@ class InvariantSpec(BaseModel):
 
 
 class PathsSpec(BaseModel):
-    """Relative output paths for generated backend, frontend, and SDK code."""
+    """Relative output paths and optional Python import prefix for existing repositories."""
 
     model_config = ConfigDict(extra="forbid")
 
     backend: str = "backend"
     frontend: str = "frontend/src/generated/api"
     sdk: str = "sdk/generated"
+    import_prefix: str = ""
 
     @field_validator("backend", "frontend", "sdk")
     @classmethod
     def _check_paths(cls, value: str) -> str:
         return _validate_relative_safe_path(value)
+
+    @field_validator("import_prefix")
+    @classmethod
+    def _check_import_prefix(cls, value: str) -> str:
+        if not IMPORT_PREFIX_RE.match(value):
+            raise ValueError(f"Invalid Python import_prefix: {value!r}")
+        return value
 
 
 class ModuleSpec(BaseModel):
@@ -380,7 +447,7 @@ class ModuleSpec(BaseModel):
                 raise ValueError(f"Invariant {inv.name!r} references unknown route {inv.route!r}")
             route = route_map[inv.route]
             out_entity = entity_map[route.output]
-            out_fields = out_entity.field_map()
+            out_fields = {f.name: f for f in out_entity.public_fields()}
             in_fields = {f.name for f in route.input}
 
             check = inv.check
@@ -396,7 +463,7 @@ class ModuleSpec(BaseModel):
             ):
                 if check.field not in out_fields:
                     raise ValueError(
-                        f"Invariant {inv.name!r} references unknown field "
+                        f"Invariant {inv.name!r} references unknown or secret field "
                         f"{check.field!r} on {out_entity.name!r}"
                     )
             elif isinstance(
@@ -410,6 +477,15 @@ class ModuleSpec(BaseModel):
                     raise ValueError(
                         f"Invariant {inv.name!r} references unknown input field "
                         f"{check.input_field!r} on route {route.name!r}"
+                    )
+            elif isinstance(check, FieldMatchesActorCheck):
+                if check.field not in out_fields:
+                    raise ValueError(
+                        f"Invariant {inv.name!r} references unknown output field {check.field!r}"
+                    )
+                if route.auth == "none":
+                    raise ValueError(
+                        f"Invariant {inv.name!r} requires auth != 'none' on route {route.name!r}"
                     )
             elif isinstance(check, IdempotentCheck):
                 pass

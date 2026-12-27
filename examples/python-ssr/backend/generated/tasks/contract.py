@@ -1,6 +1,6 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: d2c8bcfadbbf4ff7b1042ade8aff2688ab6b1fa6d9db538b940699130210ef73
-"""Effect Protocols and in-memory Fakes for module `tasks`."""
+# jigspec-spec-sha256: c2c0b19a5dda45551b96ad18bcf1d4f6599e2604000ce40876e6e79e09905edb
+"""Effect Protocols, domain errors, auth actor, and in-memory Fakes for `tasks`."""
 
 from __future__ import annotations
 
@@ -11,12 +11,40 @@ from generated.tasks.schema import (
 )
 
 
+class DomainError(Exception):
+    """Base HTTP-agnostic domain error raised by handlers."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+class NotFoundError(DomainError):
+    """Raised when a requested resource does not exist (mapped to HTTP 404)."""
+
+
+class ConflictError(DomainError):
+    """Raised when an operation violates a uniqueness or state rule (mapped to HTTP 409)."""
+
+
+class ForbiddenError(DomainError):
+    """Raised when an actor lacks permission for a resource (mapped to HTTP 403)."""
+
+
+class ValidationDomainError(DomainError):
+    """Raised when a business validation rule fails (mapped to HTTP 400)."""
+
+
 class CreateTaskEffects(Protocol):
     """Permitted side-effects for `POST /tasks`."""
 
     def save_task(self, item: TaskSchema) -> TaskSchema: ...
 
+    def get_task(self, item_id: str) -> TaskSchema | None: ...
+
     def list_tasks(self) -> list[TaskSchema]: ...
+
+    def delete_task(self, item_id: str) -> bool: ...
     def commit(self) -> None: ...
 
     def rollback(self) -> None: ...
@@ -24,6 +52,8 @@ class CreateTaskEffects(Protocol):
 
 class ListTasksEffects(Protocol):
     """Permitted side-effects for `GET /tasks`."""
+
+    def get_task(self, item_id: str) -> TaskSchema | None: ...
 
     def list_tasks(self) -> list[TaskSchema]: ...
 
@@ -33,7 +63,11 @@ class TasksEffects(Protocol):
 
     def save_task(self, item: TaskSchema) -> TaskSchema: ...
 
+    def get_task(self, item_id: str) -> TaskSchema | None: ...
+
     def list_tasks(self) -> list[TaskSchema]: ...
+
+    def delete_task(self, item_id: str) -> bool: ...
     def commit(self) -> None: ...
 
     def rollback(self) -> None: ...
@@ -48,11 +82,28 @@ class FakeTasksEffects:
         self.rolled_back: bool = False
 
     def save_task(self, item: TaskSchema) -> TaskSchema:
+        for idx, existing in enumerate(self.saved_tasks):
+            if existing.id == item.id:
+                self.saved_tasks[idx] = item
+                return item
         self.saved_tasks.append(item)
         return item
 
+    def get_task(self, item_id: str) -> TaskSchema | None:
+        for existing in self.saved_tasks:
+            if str(existing.id) == item_id:
+                return existing
+        return None
+
     def list_tasks(self) -> list[TaskSchema]:
         return list(self.saved_tasks)
+
+    def delete_task(self, item_id: str) -> bool:
+        for idx, existing in enumerate(self.saved_tasks):
+            if str(existing.id) == item_id:
+                del self.saved_tasks[idx]
+                return True
+        return False
 
     def commit(self) -> None:
         self.committed = True

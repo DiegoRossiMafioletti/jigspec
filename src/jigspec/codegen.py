@@ -114,10 +114,13 @@ def sa_column_type(field: FieldSpec) -> str:
     if field.type == "enum":
         max_len = max((len(v) for v in field.values), default=32)
         return f"String({max(max_len, 32)})"
+    if field.type == "decimal":
+        precision = field.precision if field.precision is not None else 18
+        scale = field.scale if field.scale is not None else 4
+        return f"Numeric({precision}, {scale})"
     mapping = {
         "int": "Integer",
         "float": "Float",
-        "decimal": "Numeric(18, 4)",
         "bool": "Boolean",
         "datetime": "DateTime(timezone=True)",
     }
@@ -138,33 +141,36 @@ def pydantic_field_args(field: FieldSpec | RouteInputField) -> str:
         parts.append(f"lt={field.lt}")
     if field.le is not None:
         parts.append(f"le={field.le}")
-    if isinstance(field, FieldSpec) and field.default is not None:
+    if field.default is not None:
         parts.insert(0, f"default={field.default!r}")
+    elif not field.required:
+        parts.insert(0, "default=None")
     return ", ".join(parts)
 
 
 def hypothesis_strategy(field: RouteInputField) -> str:
+    base: str
     if field.type == "str":
         min_size = field.min_length if field.min_length is not None else 1
         max_size = min(field.max_length, 32) if field.max_length is not None else 32
-        return (
+        base = (
             "st.text(\n"
             "        alphabet=st.characters(min_codepoint=97, max_codepoint=122),\n"
             f"        min_size={min_size},\n"
             f"        max_size={max_size},\n"
             "    )"
         )
-    if field.type == "uuid":
-        return "st.uuids().map(str)"
-    if field.type == "int":
+    elif field.type == "uuid":
+        base = "st.uuids().map(str)"
+    elif field.type == "int":
         min_v = int(field.gt + 1) if field.gt is not None else (
             int(field.ge) if field.ge is not None else 0
         )
         max_v = int(field.lt - 1) if field.lt is not None else (
             int(field.le) if field.le is not None else 10_000
         )
-        return f"st.integers(min_value={min_v}, max_value={max_v})"
-    if field.type == "float":
+        base = f"st.integers(min_value={min_v}, max_value={max_v})"
+    elif field.type == "float":
         min_v = field.gt if field.gt is not None else (
             field.ge if field.ge is not None else 0.0
         )
@@ -173,7 +179,7 @@ def hypothesis_strategy(field: RouteInputField) -> str:
             field.le if field.le is not None else 100_000.0
         )
         exclude_max = field.lt is not None
-        return (
+        base = (
             "st.floats(\n"
             f"        min_value={min_v},\n"
             f"        max_value={max_v},\n"
@@ -183,7 +189,7 @@ def hypothesis_strategy(field: RouteInputField) -> str:
             "        allow_infinity=False,\n"
             "    )"
         )
-    if field.type == "decimal":
+    elif field.type == "decimal":
         min_raw = (
             field.gt + 0.01
             if field.gt is not None
@@ -194,7 +200,7 @@ def hypothesis_strategy(field: RouteInputField) -> str:
             if field.lt is not None
             else (field.le if field.le is not None else 100_000.0)
         )
-        return (
+        base = (
             "st.decimals(\n"
             f'        min_value=Decimal("{min_raw:.2f}"),\n'
             f'        max_value=Decimal("{max_raw:.2f}"),\n'
@@ -203,11 +209,16 @@ def hypothesis_strategy(field: RouteInputField) -> str:
             "        places=2,\n"
             "    )"
         )
-    if field.type == "bool":
-        return "st.booleans()"
-    if field.type == "enum":
-        return f"st.sampled_from({field.values!r})"
-    return "st.datetimes()"
+    elif field.type == "bool":
+        base = "st.booleans()"
+    elif field.type == "enum":
+        base = f"st.sampled_from({field.values!r})"
+    else:
+        base = "st.datetimes()"
+
+    if not field.required:
+        return f"st.one_of(st.none(), {base})"
+    return base
 
 
 def _safe_resolve_under(base: Path, relative: str | Path) -> Path:
@@ -236,6 +247,7 @@ def _make_jinja_env(templates_dir: Path | None = None) -> Environment:
     env.filters["pascal"] = to_pascal
     env.filters["camel"] = to_camel
     env.filters["snake"] = to_snake
+    env.filters["py_repr"] = repr
     return env
 
 
@@ -256,7 +268,7 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     ) or any(
         f.type == "datetime"
         for r in spec.routes
-        for f in r.input
+        for f in (*r.path_params, *r.query_params, *r.input)
     )
 
     needs_decimal = any(
@@ -266,14 +278,14 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
     ) or any(
         f.type == "decimal"
         for r in spec.routes
-        for f in r.input
+        for f in (*r.path_params, *r.query_params, *r.input)
     )
 
     needs_decimal_in_tests = any(
         f.type == "decimal"
         for r in spec.routes
         if invariants_by_route[r.name]
-        for f in r.input
+        for f in (*r.path_params, *r.query_params, *r.input)
     ) or any(
         inv.check.kind == "field_max_decimal_places"
         for inv in spec.invariants
@@ -283,25 +295,49 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
         f.type == "enum"
         for r in spec.routes
         if invariants_by_route[r.name]
-        for f in r.input
+        for f in (*r.path_params, *r.query_params, *r.input)
     )
 
     needs_datetime_in_tests = any(
         f.type == "datetime"
         for r in spec.routes
         if invariants_by_route[r.name]
-        for f in r.input
+        for f in (*r.path_params, *r.query_params, *r.input)
     )
 
     needs_literal = any(
         f.type == "enum"
         for e in spec.entities
-        for f in e.fields
+        for f in e.public_fields()
     ) or any(
         f.type == "enum"
         for r in spec.routes
-        for f in r.input
+        for f in (*r.path_params, *r.query_params, *r.input)
     )
+
+    needs_auth = any(r.auth != "none" for r in spec.routes)
+    needs_auth_in_tests = any(
+        r.auth != "none" for r in spec.routes if invariants_by_route[r.name]
+    )
+    needs_user_auth = any(r.auth == "authenticated" for r in spec.routes)
+    needs_admin_auth = any(r.auth == "admin" for r in spec.routes)
+    paginated_entities = sorted({r.output for r in spec.routes if r.paginated})
+    needs_fk = any(f.foreign_key is not None for e in spec.entities for f in e.fields)
+    needs_decimal_in_contract = any(
+        e.field_map()[lf].type == "decimal"
+        for e in spec.entities
+        for lf in e.lookup_fields
+    )
+    needs_datetime_in_contract = any(
+        e.field_map()[lf].type == "datetime"
+        for e in spec.entities
+        for lf in e.lookup_fields
+    )
+
+    prefix = f"{spec.paths.import_prefix}." if spec.paths.import_prefix else ""
+    gen_pkg = f"{prefix}generated.{spec.module}"
+    handlers_pkg = f"{prefix}handlers.{spec.module}"
+    runtime_pkg = f"{prefix}runtime"
 
     primary_entity = spec.entities[0]
     create_route = next((r for r in spec.routes if r.method == "POST"), None)
@@ -313,6 +349,9 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
         "module": spec.module,
         "module_pascal": to_pascal(spec.module),
         "spec_sha256": spec_sha256,
+        "gen_pkg": gen_pkg,
+        "handlers_pkg": handlers_pkg,
+        "runtime_pkg": runtime_pkg,
         "entities": spec.entities,
         "primary_entity": primary_entity,
         "create_route": create_route,
@@ -328,6 +367,14 @@ def _build_context(spec: ModuleSpec, spec_sha256: str) -> dict[str, Any]:
         "needs_literal_in_tests": needs_literal_in_tests,
         "needs_datetime_in_tests": needs_datetime_in_tests,
         "needs_literal": needs_literal,
+        "needs_auth": needs_auth,
+        "needs_auth_in_tests": needs_auth_in_tests,
+        "needs_user_auth": needs_user_auth,
+        "needs_admin_auth": needs_admin_auth,
+        "paginated_entities": paginated_entities,
+        "needs_fk": needs_fk,
+        "needs_decimal_in_contract": needs_decimal_in_contract,
+        "needs_datetime_in_contract": needs_datetime_in_contract,
         "py_type": py_type,
         "ts_type": ts_type,
         "sa_column_type": sa_column_type,
@@ -393,6 +440,9 @@ def stamp_handler_hash(code: str, spec_sha256: str) -> str:
 
 def render_handler_stub(spec: ModuleSpec, spec_sha256: str) -> str:
     """Render a minimal type-safe stub handler for `--no-llm` mode."""
+    prefix = f"{spec.paths.import_prefix}." if spec.paths.import_prefix else ""
+    gen_pkg = f"{prefix}generated.{spec.module}"
+
     lines: list[str] = [
         f"# {SPEC_HASH_MARKER} {spec_sha256}",
         f'"""Business logic handlers for the {spec.module} module (LLM sandbox)."""',
@@ -403,42 +453,145 @@ def render_handler_stub(spec: ModuleSpec, spec_sha256: str) -> str:
 
     contract_imports: list[str] = []
     schema_imports: list[str] = []
+    if any(r.auth != "none" for r in spec.routes):
+        contract_imports.append("Actor")
     for route in spec.routes:
         contract_imports.append(f"{to_pascal(route.name)}Effects")
         if route.input:
             schema_imports.append(f"{to_pascal(route.name)}Input")
-        if f"{route.output}Schema" not in schema_imports:
-            schema_imports.append(f"{route.output}Schema")
+        out_name = f"{route.output}Page" if route.paginated else f"{route.output}Schema"
+        if out_name not in schema_imports:
+            schema_imports.append(out_name)
 
-    lines.append(
-        f"from generated.{spec.module}.contract import {', '.join(sorted(set(contract_imports)))}"
-    )
-    lines.append(
-        f"from generated.{spec.module}.schema import {', '.join(sorted(set(schema_imports)))}"
-    )
+    lines.append(f"from {gen_pkg}.contract import {', '.join(sorted(set(contract_imports)))}")
+    lines.append(f"from {gen_pkg}.schema import {', '.join(sorted(set(schema_imports)))}")
     lines.append("")
 
     for route in spec.routes:
-        return_type = (
-            f"list[{route.output}Schema]" if route.output_many else f"{route.output}Schema"
-        )
-        effects_type = f"{to_pascal(route.name)}Effects"
-        lines.append("")
-        if route.input:
-            input_type = f"{to_pascal(route.name)}Input"
-            lines.append(
-                f"def handle_{route.name}("
-                f"payload: {input_type}, effects: {effects_type}"
-                f") -> {return_type}:"
-            )
+        if route.paginated:
+            return_type = f"{route.output}Page"
+        elif route.output_many:
+            return_type = f"list[{route.output}Schema]"
         else:
-            lines.append(f"def handle_{route.name}(effects: {effects_type}) -> {return_type}:")
+            return_type = f"{route.output}Schema"
+        effects_type = f"{to_pascal(route.name)}Effects"
+
+        params: list[str] = []
+        for pp in route.path_params:
+            params.append(f"{pp.name}: {py_type(pp)}")
+        if route.input:
+            params.append(f"payload: {to_pascal(route.name)}Input")
+        for qp in route.query_params:
+            qp_t = py_type(qp) if qp.required else f"{py_type(qp)} | None"
+            params.append(f"{qp.name}: {qp_t}")
+        if route.auth != "none":
+            params.append("actor: Actor")
+        params.append(f"effects: {effects_type}")
+
+        lines.append("")
+        lines.append(f"def handle_{route.name}({', '.join(params)}) -> {return_type}:")
         lines.append(f'    """Implement {route.method} {route.path}."""')
         lines.append(
             f'    raise NotImplementedError("Handler handle_{route.name} is not implemented yet")'
         )
 
     return "\n".join(lines) + "\n"
+
+
+def init_project(project_dir: Path, target: str = "python-domain") -> list[Path]:
+    """Bootstrap specs/, AGENTS.md, and pyrightconfig.json in a new or existing repo."""
+    root = project_dir.resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    created: list[Path] = []
+
+    specs_dir = root / "specs"
+    specs_dir.mkdir(exist_ok=True)
+
+    sample_spec = specs_dir / "example.spec.yaml"
+    if not sample_spec.exists():
+        sample_spec.write_text(
+            f"""module: items
+version: 1
+target: {target}
+
+paths:
+  backend: backend
+
+entities:
+  - name: Item
+    table: items
+    fields:
+      - name: id
+        type: uuid
+        primary_key: true
+        generated: true
+      - name: name
+        type: str
+        min_length: 1
+        max_length: 120
+      - name: active
+        type: bool
+        default: true
+
+routes:
+  - name: create_item
+    method: {"CALL" if target == "python-domain" else "POST"}
+    {"path: /items" if target != "python-domain" else ""}
+    status_code: 201
+    summary: Create a new item
+    input:
+      - name: name
+        type: str
+        min_length: 1
+        max_length: 120
+    output: Item
+    effects: {"[]" if target == "python-domain" else "[db.tx]"}
+
+invariants:
+  - name: item_active_by_default
+    route: create_item
+    description: Created items start active
+    check:
+      kind: field_eq
+      field: active
+      value: true
+""",
+            encoding="utf-8",
+        )
+        created.append(sample_spec)
+
+    agents_md = root / "AGENTS.md"
+    if not agents_md.exists():
+        agents_md.write_text(
+            "# AGENTS.md — Rules for Using `jigspec`\n\n"
+            "1. **Never edit `generated/`**: edit `.spec.yaml` and run `jigspec build <spec>`.\n"
+            "2. **Keep `.spec.yaml` declarative**: entities, routes, effects, invariants only.\n"
+            "3. **Write logic only in `handlers/<module>.py`**: obey the injected `Effects`.\n"
+            "4. **No direct I/O in handlers**: raise domain errors (`NotFoundError`, etc.).\n"
+            "5. **Always verify via CLI**: run `jigspec verify <spec>` before finishing.\n"
+            "6. **Need an escape hatch?** Run `jigspec eject <module> --project-dir .`.\n",
+            encoding="utf-8",
+        )
+        created.append(agents_md)
+
+    pyright_cfg = root / "pyrightconfig.json"
+    if not pyright_cfg.exists():
+        pyright_cfg.write_text(
+            json.dumps(
+                {
+                    "pythonVersion": "3.12",
+                    "typeCheckingMode": "strict",
+                    "include": ["backend"],
+                    "executionEnvironments": [{"root": "backend", "extraPaths": ["backend"]}],
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        created.append(pyright_cfg)
+
+    return created
 
 
 def generate_code(

@@ -1,5 +1,5 @@
 # AUTO-GENERATED — DO NOT EDIT
-# jigspec-spec-sha256: d935ffa536a1eb9fe0173fc83c8fe7532b801cb3aa2716ab98ae0b45f4a03f19
+# jigspec-spec-sha256: f666d5f685ff1f49db762adce085d2d6117dc44d7fcbcfa6ff9fa8b7a1cb8892
 """Hypothesis property-based tests generated from `.spec.yaml` invariants."""
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ def test_create_shipment_invariants(
         Decimal("0.01")
     ), "Invariant 'shipment_weight_two_decimals' violated"
     # Invariant: shipment_initial_status_created
-    assert result.status == "created", (
+    assert result.status == 'created', (
         "Invariant 'shipment_initial_status_created' violated"
     )
     # Invariant: shipment_tracking_matches_input
@@ -67,6 +67,6 @@ def test_create_shipment_invariants(
     ), "Invariant 'shipment_persisted' violated"
     # Invariant: shipment_created_event_published
     assert any(
-        evt.topic == "shipment.created"
+        evt.topic == 'shipment.created'
         for evt in effects.published_events
     ), "Invariant 'shipment_created_event_published' violated"

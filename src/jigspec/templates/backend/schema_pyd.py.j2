@@ -18,7 +18,7 @@ from typing import Literal
 {% endif %}
 from pydantic import BaseModel, ConfigDict, Field
 {% for entity in entities %}
-{% for field in entity.fields %}
+{% for field in entity.public_fields() %}
 {% if field.type == "enum" %}
 
 {{ entity.name }}{{ field.name | pascal }} = Literal[{{ field.values | map("tojson") | join(", ") }}]
@@ -29,22 +29,31 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class {{ entity.name }}Schema(BaseModel):
-    """Contract schema for `{{ entity.name }}`."""
+    """Public contract schema for `{{ entity.name }}` (excludes secret fields)."""
 
     model_config = ConfigDict(from_attributes=True)
 
-{% for field in entity.fields %}
+{% for field in entity.public_fields() %}
 {% set field_args = pydantic_field_args(field) %}
 {% set field_t = py_type(field, entity.name) %}
 {% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
 {% if field_args %}
     {{ field.name }}: {{ field_t }} = Field({{ field_args }})
-{% elif not field.required %}
-    {{ field.name }}: {{ field_t }} = None
 {% else %}
     {{ field.name }}: {{ field_t }}
 {% endif %}
 {% endfor %}
+{% if entity.name in paginated_entities %}
+
+
+class {{ entity.name }}Page(BaseModel):
+    """Paginated response envelope for `{{ entity.name }}`."""
+
+    items: list[{{ entity.name }}Schema]
+    total: int = Field(ge=0)
+    skip: int = Field(ge=0)
+    limit: int = Field(ge=1)
+{% endif %}
 {% endfor %}
 {% for route in routes %}
 {% if route.input %}
@@ -61,8 +70,6 @@ class {{ route.name | pascal }}Input(BaseModel):
 {% if not field.required %}{% set field_t = field_t ~ " | None" %}{% endif %}
 {% if field_args %}
     {{ field.name }}: {{ field_t }} = Field({{ field_args }})
-{% elif not field.required %}
-    {{ field.name }}: {{ field_t }} = None
 {% else %}
     {{ field.name }}: {{ field_t }}
 {% endif %}

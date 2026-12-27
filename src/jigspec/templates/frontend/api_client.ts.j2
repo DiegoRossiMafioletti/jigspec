@@ -2,7 +2,7 @@
 // jigspec-spec-sha256: {{ spec_sha256 }}
 
 {% for entity in entities %}
-{% for field in entity.fields %}
+{% for field in entity.public_fields() %}
 {% if field.type == "enum" %}
 export type {{ entity.name }}{{ field.name | pascal }} = {{ field.values | map("tojson") | join(" | ") }};
 {% endif %}
@@ -11,17 +11,34 @@ export type {{ entity.name }}{{ field.name | pascal }} = {{ field.values | map("
 {% for entity in entities %}
 
 export interface {{ entity.name }} {
-{% for field in entity.fields %}
-  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field, entity.name) }};
+{% for field in entity.public_fields() %}
+  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field, entity.name) }}{{ "" if field.required else " | null" }};
 {% endfor %}
 }
+{% if entity.name in paginated_entities %}
+
+export interface {{ entity.name }}Page {
+  items: {{ entity.name }}[];
+  total: number;
+  skip: number;
+  limit: number;
+}
+{% endif %}
 {% endfor %}
 {% for route in routes %}
 {% if route.input %}
 
 export interface {{ route.name | pascal }}Input {
 {% for field in route.input %}
-  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field) }};
+  {{ field.name }}{{ "" if field.required else "?" }}: {{ ts_type(field) }}{{ "" if field.required else " | null" }};
+{% endfor %}
+}
+{% endif %}
+{% if route.query_params %}
+
+export interface {{ route.name | pascal }}Query {
+{% for field in route.query_params %}
+  {{ field.name }}?: {{ ts_type(field) }};
 {% endfor %}
 }
 {% endif %}
@@ -42,15 +59,45 @@ export class ApiError extends Error {
 const DEFAULT_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ?? "http://127.0.0.1:8000";
 {% for route in routes %}
-{% set return_ts = (route.output ~ "[]") if route.output_many else route.output %}
+{% if route.paginated %}
+{% set return_ts = route.output ~ "Page" %}
+{% elif route.output_many %}
+{% set return_ts = route.output ~ "[]" %}
+{% else %}
+{% set return_ts = route.output %}
+{% endif %}
 
 export async function {{ route.name | camel }}(
+{% for pp in route.path_params %}
+  {{ pp.name }}: {{ ts_type(pp) }},
+{% endfor %}
 {% if route.input %}
   input: {{ route.name | pascal }}Input,
 {% endif %}
+{% if route.query_params %}
+  query?: {{ route.name | pascal }}Query,
+{% endif %}
   baseUrl: string = DEFAULT_BASE_URL,
 ): Promise<{{ return_ts }}> {
-  const response = await fetch(`${baseUrl}{{ route.path }}`, {
+{% set url_expr = route.path %}
+{% for pp in route.path_params %}
+{% set url_expr = url_expr.replace("{" ~ pp.name ~ "}", "${encodeURIComponent(String(" ~ pp.name ~ "))}") %}
+{% endfor %}
+{% if route.query_params %}
+  const params = new URLSearchParams();
+  if (query) {
+    for (const [k, v] of Object.entries(query)) {
+      if (v !== undefined && v !== null) {
+        params.set(k, String(v));
+      }
+    }
+  }
+  const qs = params.toString();
+  const url = `${baseUrl}{{ url_expr }}${qs ? `?${qs}` : ""}`;
+{% else %}
+  const url = `${baseUrl}{{ url_expr }}`;
+{% endif %}
+  const response = await fetch(url, {
     method: "{{ route.method }}",
     headers: {
       Accept: "application/json",
