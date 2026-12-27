@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/jigspec-logo-dark.svg" />
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/jigspec-logo.svg" />
-    <img src="docs/assets/jigspec-logo.svg" alt="jigspec logo" width="320" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-logo-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-logo.svg" />
+    <img src="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-logo.svg" alt="jigspec logo" width="320" />
   </picture>
 </p>
 
@@ -12,12 +12,12 @@
 
 <p align="center">
   <a href="https://github.com/DiegoRossiMafioletti/jigspec/actions/workflows/ci.yml"><img src="https://github.com/DiegoRossiMafioletti/jigspec/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+  <a href="https://github.com/DiegoRossiMafioletti/jigspec/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/python-3.12%2B-3776ab.svg" alt="Python 3.12+" />
 </p>
 
 <p align="center">
-  <img src="docs/assets/jigspec-overview.svg" alt="jigspec architecture overview: declarative spec splits deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis" width="100%" />
+  <img src="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/jigspec-overview.svg" alt="jigspec architecture overview: declarative spec splits deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis" width="100%" />
 </p>
 
 `jigspec` is a **contract-driven meta-framework for AI-assisted development**. From a short declarative `.spec.yaml` contract, it deterministically generates your schemas, ORM models, HTTP/SSR routers, clients, capability-scoped effect `Protocol`s, and **Hypothesis** property tests—leaving the LLM with a tiny, strictly typed sandbox (`handlers/`) verified in a closed fail-fast loop (`Pyright --strict` -> `Hypothesis`).
@@ -26,7 +26,7 @@
 - **Zero lock-in:** run `jigspec eject <module>` at any time to detach generated files into plain, editable code.
 - **Works with any LLM (or offline):** OpenAI-compatible APIs, local Ollama (`JIGSPEC_LLM_BASE_URL`), or `--no-llm`.
 
-> Read the full architectural rationale, team adoption lifecycle (greenfield vs. existing systems), and Tech Lead template workflow in [**Why `jigspec`?**](docs/WHY_JIGSPEC.md), and the reproducible metrics in [**Benchmarks**](docs/BENCHMARKS.md).
+> Read the full architectural rationale, team adoption lifecycle (greenfield vs. existing systems), and Tech Lead template workflow in [**Why `jigspec`?**](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/WHY_JIGSPEC.md), and the reproducible metrics in [**Benchmarks**](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md).
 
 ---
 
@@ -46,7 +46,7 @@ Instead of inventing an unproven programming language from scratch (which suffer
 
 ## Measured Results (Reproducible)
 
-Measured across all 4 built-in target packs via [`benchmarks/run_benchmarks.py`](benchmarks/run_benchmarks.py):
+Measured across all 4 built-in target packs via [`benchmarks/run_benchmarks.py`](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/benchmarks/run_benchmarks.py):
 
 | Metric | Measured Result |
 | :--- | :--- |
@@ -66,7 +66,7 @@ python benchmarks/run_benchmarks.py
 
 ## 60-Second Proof: Closed-Loop Bug Catch
 
-Given a pure-Python shipping calculator contract ([`shipping.spec.yaml`](examples/python-domain/specs/shipping.spec.yaml)) declaring `Decimal` rounding (`places: 2`), `total_cost >= base_fee`, and `idempotent`:
+Given a pure-Python shipping calculator contract ([`shipping.spec.yaml`](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/examples/python-domain/specs/shipping.spec.yaml)) declaring `Decimal` rounding (`places: 2`), `total_cost >= base_fee`, and `idempotent`:
 
 If an LLM forgets `.quantize(Decimal("0.01"))` or flips a sign in `handlers/shipping.py`, `jigspec verify` fails fast and returns a compact 356-byte JSON payload with the minimal **Hypothesis** counterexample ready for automated repair:
 
@@ -125,10 +125,10 @@ flowchart LR
 
 | Target | Generated Stack | Example |
 | :--- | :--- | :--- |
-| `fullstack-react` | FastAPI + SQLAlchemy 2.0 + TypeScript `fetch` client (React/Vite) | [`examples/fullstack-app/`](examples/fullstack-app/) |
-| `python-ssr` | FastAPI + SQLAlchemy 2.0 + Jinja2 SSR & HTMX partials (zero Node) | [`examples/python-ssr/`](examples/python-ssr/) |
-| `python-domain` | Pure Python domain service + `Decimal` & math invariants (zero HTTP/ORM) | [`examples/python-domain/`](examples/python-domain/) |
-| `python-sdk` | FastAPI + SQLAlchemy 2.0 + typed Python `httpx` SDK client | [`examples/python-sdk/`](examples/python-sdk/) |
+| `fullstack-react` | FastAPI + SQLAlchemy 2.0 + TypeScript `fetch` client (React/Vite) | [`examples/fullstack-app/`](https://github.com/DiegoRossiMafioletti/jigspec/tree/main/examples/fullstack-app) |
+| `python-ssr` | FastAPI + SQLAlchemy 2.0 + Jinja2 SSR & HTMX partials (zero Node) | [`examples/python-ssr/`](https://github.com/DiegoRossiMafioletti/jigspec/tree/main/examples/python-ssr) |
+| `python-domain` | Pure Python domain service + `Decimal` & math invariants (zero HTTP/ORM) | [`examples/python-domain/`](https://github.com/DiegoRossiMafioletti/jigspec/tree/main/examples/python-domain) |
+| `python-sdk` | FastAPI + SQLAlchemy 2.0 + typed Python `httpx` SDK client | [`examples/python-sdk/`](https://github.com/DiegoRossiMafioletti/jigspec/tree/main/examples/python-sdk) |
 
 Override any built-in `.j2` template per project with `--templates-dir <dir>`.
 
