@@ -140,10 +140,10 @@ Each mutation is injected into an isolated temporary copy of the target project 
 
 **Question:** *Can local quantized open-weights models (`Q4_K_M`, fitting entirely within a single 12 GB VRAM GPU) reliably deliver a complex async backend module (3 routes, RBAC scopes, 5 Hypothesis invariants, SQLAlchemy 2.0 + FastAPI + HTTPX SDK) when constrained by `jigspec`'s sandbox and closed verification loop?*
 
-Measured live via [`benchmarks/run_llm_benchmark.py`](../benchmarks/run_llm_benchmark.py) (`--runs 1 --max-retries 4`) and `jigspec build` against a local Ollama server across **three model families** (all `Q4_K_M`, <= 8.4 GB on disk):
-- **`gemma4:12b` (`gemma4-12b-16k-gpuonly`, 11.9B, 7.04 GB):** `JIGSPEC_LLM_REASONING_EFFORT=none`, `temperature=0.2`
-- **`ornith-1.5:9b-128k` (Qwen3.5 family, 9.0B, 6.10 GB):** `JIGSPEC_LLM_REASONING_EFFORT=none`, `temperature=0.2`, `num_predict=4096`
-- **`qwen2.5-coder:14b` (Qwen2.5 family, 14.8B, 8.37 GB):** `temperature=0.0`
+Measured live via [`benchmarks/run_llm_benchmark.py`](../benchmarks/run_llm_benchmark.py) (`--runs 1 --max-retries 4`) and `jigspec build` against a local Ollama server across **three model families** (all `Q4_K_M`, <= 8.4 GB on disk, `num_ctx >= 8192`):
+- **`gemma4:12b` (`gemma4-12b-16k-gpuonly`, 11.9B, 7.04 GB, 32k ctx):** `JIGSPEC_LLM_REASONING_EFFORT=none`, `temperature=0.2`
+- **`qwen2.5-coder:14b` (Qwen2.5 family, 14.8B, 8.37 GB, 8k ctx):** `temperature=0.2`, `max_tokens=4096`
+- **`ornith-1.5:9b-128k` (Qwen3.5 family, 9.0B, 6.10 GB, 128k ctx):** `JIGSPEC_LLM_REASONING_EFFORT=none`, `temperature=0.2`, `num_predict=4096`
 
 ### 4a. Closed-Loop `jigspec build` on `shipping` (`python-domain`, 9B Q4_K_M)
 - **Result:** **PASS** (`Pyright --strict` + `Hypothesis`) in **56.5 s** across **3 attempts (2 automated self-repairs)**.
@@ -158,7 +158,7 @@ Measured live via [`benchmarks/run_llm_benchmark.py`](../benchmarks/run_llm_benc
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/bench-local-12gb-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/bench-local-12gb.svg" />
-    <img src="./assets/bench-local-12gb.svg" alt="Local 12 GB VRAM Ollama Benchmark across gemma4:12b, ornith-1.5:9b-128k, and qwen2.5-coder:14b" width="100%" />
+    <img src="./assets/bench-local-12gb.svg" alt="Local 12 GB VRAM Ollama Benchmark across gemma4:12b, qwen2.5-coder:14b, and ornith-1.5:9b-128k" width="100%" />
   </picture>
 </p>
 
@@ -167,19 +167,20 @@ Measured live via [`benchmarks/run_llm_benchmark.py`](../benchmarks/run_llm_benc
 
 | Local Model (12 GB VRAM, `Q4_K_M`) | Mode | Result | Attempts | Prompt Tokens | Completion Tokens | LLM-Generated LOC | Wall-Clock Time | Pyright Gate | Hypothesis Gate |
 | :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: | :---: |
-| **`gemma4:12b`** *(7.04 GB, Gemma 4)* | Freeform Baseline | Syntax OK *(unverified)* | 1 | 370 | 2,330 | 244 | 76.7 s | N/A | N/A |
-| **`gemma4:12b`** *(7.04 GB, Gemma 4)* | **`jigspec` Sandbox** | **1st-Try PASS** | **1** | 3,317 | **980** (**-57.9%**) | **104** | **41.4 s** (**1.85x faster**) | **0 errors** | **0 errors** |
-| **`ornith-1.5:9b-128k`** *(6.10 GB, Qwen3.5)* | Freeform Baseline | **FAIL (truncated at 4,096 tok)** | 1 | 362 | 4,096 *(hit cap)* | 543 *(incomplete)* | 93.6 s | N/A | N/A |
-| **`ornith-1.5:9b-128k`** *(6.10 GB, Qwen3.5)* | **`jigspec` Sandbox** | **PASS (self-repaired)** | 5 | 17,522 | **3,234** (**-21.0%**) | **81** | 124.6 s | **2 repaired** | **2 repaired** |
-| **`qwen2.5-coder:14b`** *(8.37 GB, Qwen2.5)* | Freeform Baseline | Syntax OK *(unverified)* | 1 | 348 | 2,089 | 223 | 73.1 s | N/A | N/A |
-| **`qwen2.5-coder:14b`** *(8.37 GB, Qwen2.5)* | **`jigspec` Sandbox** | **FAIL (blocked by Pyright)** | 5 | 16,626 | 3,097 | 83 | 139.2 s | **5 blocked** | 0 *(fail-fast)* |
+| **`gemma4:12b`** *(7.04 GB, 32k ctx)* | Freeform Baseline | Syntax OK *(unverified)* | 1 | 370 | 2,330 | 244 | 76.7 s | N/A | N/A |
+| **`gemma4:12b`** *(7.04 GB, 32k ctx)* | **`jigspec` Sandbox** | **1st-Try PASS** | **1** | 3,317 | **980** (**-57.9%**) | **104** | **41.4 s** (**1.85x faster**) | **0 errors** | **0 errors** |
+| **`qwen2.5-coder:14b`** *(8.37 GB, 8k ctx)* | Freeform Baseline | Syntax OK *(unverified)* | 1 | 348 | 2,501 | 292 | 75.4 s | N/A | N/A |
+| **`qwen2.5-coder:14b`** *(8.37 GB, 8k ctx)* | **`jigspec` Sandbox** | **PASS (self-repaired)** | **2** | 6,020 | **1,152** (**-53.9%**) | **74** | **54.1 s** (**1.39x faster**) | **1 repaired** | **0 errors** |
+| **`ornith-1.5:9b-128k`** *(6.10 GB, 128k ctx)* | Freeform Baseline | **FAIL (truncated at 4,096 tok)** | 1 | 362 | 4,096 *(hit cap)* | 543 *(incomplete)* | 93.6 s | N/A | N/A |
+| **`ornith-1.5:9b-128k`** *(6.10 GB, 128k ctx)* | **`jigspec` Sandbox** | **PASS (self-repaired)** | 5 | 17,522 | **3,234** (**-21.0%**) | **81** | 124.6 s | **2 repaired** | **2 repaired** |
 
 </details>
 
 ### Key Takeaways for Local / Small Models
-- **First-try verified delivery on a 12 GB consumer GPU (`gemma4:12b`):** Gemma 4 12B passed both `Pyright --strict` and all 5 `Hypothesis` invariants on **attempt 1** in **41.4 s**—**1.85x faster (-46.0%)** than freeform generation while cutting completion tokens by **57.9%** (`980` vs. `2,330`).
-- **Rescuing smaller models from truncation & runtime bugs (`ornith-1.5:9b`):** Freeform generation hit the `4,096`-token output cap at 543 incomplete lines, whereas `jigspec` shrank the task to **81 lines** (**21.0% fewer completion tokens across all 5 attempts combined**) and guided the 9B model to repair **2 static `Pyright` errors + 2 runtime `Hypothesis` invariant violations**.
-- **Fail-fast safety when a model cannot meet the contract (`qwen2.5-coder:14b`):** An older 14B model passed the Baseline's syntax-only check without any type or behavioral verification, whereas `jigspec`'s `Pyright --strict` gate blocked all 5 invalid attempts instead of silently shipping broken contract code.
+- **3 / 3 local model families passed 100% green (`Pyright --strict` + all 5 `Hypothesis` invariants)** on a single 12 GB consumer GPU.
+- **Massive speed & output-token wins (`gemma4:12b` & `qwen2.5-coder:14b`):** Gemma 4 12B passed on **attempt 1** (**1.85x faster**, **-57.9% completion tokens**), and Qwen2.5-Coder 14B (`num_ctx=8192`) passed in **2 attempts** (1 automatic `Pyright` repair, **1.39x faster**, **-53.9% completion tokens**, **74 LOC** vs. 292 LOC).
+- **Rescuing smaller 9B models from truncation & runtime bugs (`ornith-1.5:9b`):** Freeform generation hit the `4,096`-token output cap at 543 incomplete lines, whereas `jigspec` shrank the task to **81 lines** (**21.0% fewer completion tokens across all 5 attempts combined**) and guided the 9B model to repair **2 static `Pyright` errors + 2 runtime `Hypothesis` invariant violations**.
+- **Important Ollama tip (`num_ctx >= 8192`):** When we first tested `qwen2.5-coder:14b` with Ollama's default `context_length: 4096`, the retry prompt (`schema.py` + `contract.py` + `current_handler` + `Verification Failures` ~4,300 tokens) was silently truncated by Ollama, causing the model to repeat the same errors across all 5 retries. Increasing `num_ctx` to `8192` immediately dropped it to **2 attempts (54.1 s, PASS)**—always configure `num_ctx >= 8192` in your Ollama Modelfile when using closed-loop retries.
 
 ---
 

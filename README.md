@@ -234,9 +234,9 @@ export OPENAI_API_KEY="sk-..."
 export JIGSPEC_LLM_MODEL="gpt-4o-mini"
 jigspec build examples/python-domain/specs/shipping.spec.yaml --max-retries 3
 
-# Local Ollama (OpenAI-compatible endpoint)
+# Local Ollama (OpenAI-compatible endpoint; use a Modelfile with num_ctx >= 8192 for retries)
 export JIGSPEC_LLM_BASE_URL="http://127.0.0.1:11434/v1"
-export JIGSPEC_LLM_MODEL="qwen2.5-coder:7b"
+export JIGSPEC_LLM_MODEL="qwen2.5-coder:14b"
 # Optional tuning for local/thinking models (e.g. Qwen3/Qwen3.5/DeepSeek-R1):
 # export JIGSPEC_LLM_REASONING_EFFORT="none"   # none | minimal | low | medium | high
 # export JIGSPEC_LLM_TEMPERATURE="0.2"
