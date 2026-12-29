@@ -13,7 +13,7 @@
   <rect x="26" y="68" width="12" height="12" rx="3" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1"/>
   <text x="44" y="78" class="sans" fill="#71717a" font-size="11">Freeform Baseline (unverified)</text>
   <rect x="228" y="68" width="12" height="12" rx="3" fill="#059669"/>
-  <text x="246" y="78" class="sans" fill="#27272a" font-size="11" font-weight="600">jigspec PASS (faster &amp; -54–58% tok)</text>
+  <text x="246" y="78" class="sans" fill="#27272a" font-size="11" font-weight="600">jigspec PASS (faster &amp; -58–61% tok)</text>
   <rect x="478" y="68" width="12" height="12" rx="3" fill="#d97706"/>
   <text x="496" y="78" class="sans" fill="#27272a" font-size="11" font-weight="600">jigspec PASS via multi-step self-repair</text>
 
@@ -42,17 +42,17 @@
   <text x="714" y="144" text-anchor="middle" class="mono" fill="#047857" font-size="10">-57.9% output tok · 0 errors</text>
   <!-- Model 2: qwen2.5-coder:14b -->
   <text x="26" y="205" class="mono" fill="#27272a" font-size="12.5" font-weight="700">qwen2.5-coder:14b</text>
-  <text x="26" y="222" class="sans" fill="#71717a" font-size="11">8.37 GB · Qwen2.5 (8k ctx)</text>
+  <text x="26" y="222" class="sans" fill="#71717a" font-size="11">8.37 GB · Qwen2.5 (8k, rp=1.0)</text>
 
-  <rect x="198" y="190" width="146.5" height="17" rx="4" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1"/>
-  <text x="352.5" y="202.5" class="mono" fill="#475569" font-size="10.5">2,501 tok (75.4s)</text>
+  <rect x="198" y="190" width="173.4" height="17" rx="4" fill="#cbd5e1" stroke="#94a3b8" stroke-width="1"/>
+  <text x="379.4" y="202.5" class="mono" fill="#475569" font-size="10.5">2,959 tok (88.3s avg)</text>
 
-  <rect x="198" y="213" width="67.5" height="17" rx="4" fill="#059669"/>
-  <text x="273.5" y="225.5" class="mono" fill="#27272a" font-size="10.5" font-weight="700">1,152 tok (54.1s)</text>
+  <rect x="198" y="213" width="68.4" height="17" rx="4" fill="#059669"/>
+  <text x="274.4" y="225.5" class="mono" fill="#27272a" font-size="10.5" font-weight="700">1,168 tok (47.3s avg)</text>
 
   <rect x="614" y="191" width="200" height="39" rx="8" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1"/>
-  <text x="714" y="207" text-anchor="middle" class="sans" fill="#047857" font-size="11" font-weight="700">PASS in 2 att. (1.39x faster)</text>
-  <text x="714" y="222" text-anchor="middle" class="mono" fill="#047857" font-size="10">-53.9% tok · 1 Pyright fixed</text>
+  <text x="714" y="207" text-anchor="middle" class="sans" fill="#047857" font-size="11" font-weight="700">2/2 PASS (1.87x faster)</text>
+  <text x="714" y="222" text-anchor="middle" class="mono" fill="#047857" font-size="10">-60.5% tok · 1 Pyright fixed</text>
   <!-- Model 3: ornith-1.5:9b-128k -->
   <text x="26" y="283" class="mono" fill="#27272a" font-size="12.5" font-weight="700">ornith-1.5:9b-128k</text>
   <text x="26" y="300" class="sans" fill="#71717a" font-size="11">6.10 GB · Qwen3.5 (128k ctx)</text>
