@@ -110,8 +110,34 @@ Each mutation is injected into an isolated temporary copy of the target project 
 
 ---
 
-## 4. Methodology & Honest Caveats
+## 4. Local 9B Open-Weights LLM Benchmark (Ollama Closed-Loop Self-Repair)
+
+**Question:** *Can a small 9B quantized local open-weights model (`Q4_K_M`) reliably deliver a complex async backend module (3 routes, RBAC scopes, 5 Hypothesis invariants, SQLAlchemy 2.0 + FastAPI + HTTPX SDK) when constrained by `jigspec`'s sandbox and closed verification loop?*
+
+Measured live via [`benchmarks/run_llm_benchmark.py`](../benchmarks/run_llm_benchmark.py) and `jigspec build` against a local Ollama server running a 9B `Q4_K_M` Qwen3.5-family coding model (`ornith-1.5:9b-128k`, `JIGSPEC_LLM_REASONING_EFFORT=none`, `JIGSPEC_LLM_TEMPERATURE=0.2`, default `num_predict=4096`):
+
+### 4a. Closed-Loop `jigspec build` on `shipping` (`python-domain`)
+- **Result:** **PASS** (`Pyright --strict` + `Hypothesis`) in **56.5 s** across **3 attempts (2 automated self-repairs)**.
+- **Observed repair trajectory:**
+  1. *Attempt 1:* Hallucinated `payload.quote_id` (not on `CalculateShippingInput`) and multiplied `Decimal * float` -> caught fail-fast by `Pyright --strict`.
+  2. *Attempt 2:* Fixed `Decimal` arithmetic, still missed an error import -> caught by `Pyright --strict`.
+  3. *Attempt 3:* Produced a clean **37-line** handler with zero framework imports that passed `Pyright --strict` and all `Hypothesis` invariants.
+
+### 4b. A/B Comparison on Async `coupons` (`python-sdk`, 3 routes, RBAC, 5 invariants)
+
+| Mode | Model | Result | Attempts | Prompt Tokens | Completion Tokens | LLM-Generated LOC | Wall-Clock Time | Pyright Repairs | Hypothesis Repairs |
+| :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: | :---: |
+| **Freeform Baseline** | 9B `Q4_K_M` (Ollama) | **FAIL (truncated at 4,096 tok)** | 1 | 362 | 4,096 *(hit cap)* | 543 *(incomplete)* | 93.6 s | N/A | N/A |
+| **`jigspec` Sandbox** | 9B `Q4_K_M` (Ollama) | **PASS (`Pyright` + `Hypothesis`)** | 5 | 17,522 | **3,234** *(647 / attempt)* | **81** (`handlers/coupons.py`) | 124.6 s | **2** | **2** |
+
+### Key Takeaways for Local / Small Models
+- **Avoids the output truncation cliff:** Generating ORM models, Pydantic schemas, async FastAPI routers, RBAC dependencies, and a typed HTTPX SDK in one shot exceeded the model's `4,096`-token output cap at 543 lines. With `jigspec`, the same 9B model only had to author **81 lines** of business logic—using **21.0% fewer total completion tokens across all 5 attempts combined** than the single truncated baseline call.
+- **Small models self-repair real behavioral bugs when given shrunk counterexamples:** Across the 5 closed-loop iterations, `Pyright --strict` caught **2 static type/contract errors** and `Hypothesis` caught **2 runtime invariant violations**—and the 9B model repaired all four automatically to pass 100% green.
+
+---
+
+## 5. Methodology & Honest Caveats
 
 - **Environment:** Linux (Python 3.13.9, Pyright 1.1.414, Pytest 9.2.0, Hypothesis 6.179.0 with `max_examples=50, derandomize=True`).
 - **Static benchmark token counts (Section 1):** Computed using a model-agnostic deterministic `len(text) / 4` approximation so `benchmarks/run_benchmarks.py` runs completely offline without external tokenizer downloads.
-- **Live A/B token counts (Section 3):** Exact server-reported token counts summed across every agent turn from the controlled parallel A/B run.
+- **Live A/B token counts (Sections 3 & 4):** Exact server-reported token counts summed across every turn/attempt.

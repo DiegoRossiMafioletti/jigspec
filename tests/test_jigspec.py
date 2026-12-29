@@ -2333,6 +2333,51 @@ def test_v06_guard_hook_and_install_agent(tmp_path: Path) -> None:
     assert mcp_data["mcpServers"]["jigspec"] == {"command": "jigspec", "args": ["mcp"]}
 
 
+def test_v061_llm_runner_config_think_stripping_and_stub_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify v0.6.1 local/thinking-model improvements in llm_runner.py."""
+    from jigspec.codegen import render_handler_stub
+    from jigspec.llm_runner import LLMConfig, build_surgical_prompt, extract_python_code
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("JIGSPEC_LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+    monkeypatch.setenv("JIGSPEC_LLM_MODEL", "qwen2.5-coder:7b")
+    monkeypatch.setenv("JIGSPEC_LLM_TEMPERATURE", "0.2")
+    monkeypatch.setenv("JIGSPEC_LLM_MAX_TOKENS", "4096")
+    monkeypatch.setenv("JIGSPEC_LLM_REASONING_EFFORT", "NONE")
+
+    cfg = LLMConfig.from_env()
+    assert cfg is not None
+    assert cfg.api_key == "ollama"
+    assert cfg.model == "qwen2.5-coder:7b"
+    assert cfg.temperature == 0.2
+    assert cfg.max_tokens == 4096
+    assert cfg.reasoning_effort == "none"
+
+    extracted = extract_python_code(
+        "<think>Let me analyze the contract carefully.</think>\n"
+        "```python\ndef handle_x() -> int:\n    return 1\n```\n"
+    )
+    assert extracted == "def handle_x() -> int:\n    return 1\n"
+    assert "<think>" not in extracted
+
+    spec_path = REPO_ROOT / "examples" / "python-domain" / "specs" / "shipping.spec.yaml"
+    spec, sha = load_spec(spec_path)
+    stub = render_handler_stub(spec, sha)
+    sys_p, user_p = build_surgical_prompt(
+        spec=spec,
+        schema_code="class CalculateShippingInput: ...",
+        contract_code="class CalculateShippingEffects: pass",
+        handler_stub=stub,
+        current_handler=None,
+    )
+    assert "NEVER redefine any class" in sys_p
+    assert "## Required Handler Signatures" in user_p
+    assert "def handle_calculate_shipping(" in user_p
+
+
+
 
 
 

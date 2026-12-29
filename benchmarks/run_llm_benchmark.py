@@ -27,7 +27,7 @@ from pathlib import Path
 
 from openai import OpenAI
 
-from jigspec.codegen import generate_code, scaffold_runtime, stamp_handler_hash
+from jigspec.codegen import generate_code, render_handler_stub, scaffold_runtime, stamp_handler_hash
 from jigspec.llm_runner import LLMConfig, build_surgical_prompt
 from jigspec.spec_schema import load_spec
 from jigspec.verifier import VerificationResult, verify_module
@@ -202,6 +202,7 @@ Output valid Python 3.12 code cleanly separated with `# === FILE: <path> ===` he
 """
 
 _PY_BLOCK_RE = re.compile(r"```(?:python)?\s*\n(.*?)```", re.DOTALL)
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
 def _approx_tokens(text: str) -> int:
@@ -209,10 +210,11 @@ def _approx_tokens(text: str) -> int:
 
 
 def _extract_code(raw: str) -> str:
-    match = _PY_BLOCK_RE.search(raw)
-    if match:
-        return match.group(1).strip() + "\n"
-    return raw.strip() + "\n"
+    cleaned = _THINK_BLOCK_RE.sub("", raw).strip()
+    blocks = _PY_BLOCK_RE.findall(cleaned)
+    if blocks:
+        return "\n\n".join(b.strip() for b in blocks) + "\n"
+    return cleaned + "\n" if cleaned else ""
 
 
 @dataclass
@@ -267,23 +269,41 @@ def _run_jigspec_mode(
 
         schema_code = (generated_dir / "schema.py").read_text(encoding="utf-8")
         contract_code = (generated_dir / "contract.py").read_text(encoding="utf-8")
+        handler_stub = render_handler_stub(spec, spec_sha256)
+        extra_body: dict[str, object] | None = (
+            {"reasoning_effort": config.reasoning_effort}
+            if config.reasoning_effort is not None
+            else None
+        )
         last_ver: VerificationResult | None = None
 
         for attempt in range(1, max_retries + 2):
             attempts = attempt
-            current_handler = (
+            raw_current = (
                 handler_path.read_text(encoding="utf-8") if handler_path.is_file() else None
+            )
+            current_handler = (
+                raw_current
+                if raw_current
+                and any(
+                    line.strip() and not line.strip().startswith("#")
+                    for line in raw_current.splitlines()
+                )
+                else None
             )
             sys_p, user_p = build_surgical_prompt(
                 spec=spec,
                 schema_code=schema_code,
                 contract_code=contract_code,
+                handler_stub=handler_stub,
                 current_handler=current_handler,
                 last_verification=last_ver,
             )
             resp = client.chat.completions.create(
                 model=config.model,
-                temperature=0.0,
+                temperature=config.temperature,
+                max_tokens=config.max_tokens,
+                extra_body=extra_body,
                 messages=[
                     {"role": "system", "content": sys_p},
                     {"role": "user", "content": user_p},
@@ -298,6 +318,8 @@ def _run_jigspec_mode(
                 completion_tokens += _approx_tokens(resp.choices[0].message.content or "")
 
             code = _extract_code(resp.choices[0].message.content or "")
+            if not code.strip():
+                code = handler_stub
             generated_lines = len(code.splitlines())
             handler_path.parent.mkdir(parents=True, exist_ok=True)
             handler_path.write_text(stamp_handler_hash(code, spec_sha256), encoding="utf-8")
@@ -331,9 +353,16 @@ def _run_jigspec_mode(
 def _run_baseline_mode(config: LLMConfig, run_index: int) -> RunMetrics:
     t0 = time.perf_counter()
     client = OpenAI(api_key=config.api_key, base_url=config.base_url)
+    extra_body: dict[str, object] | None = (
+        {"reasoning_effort": config.reasoning_effort}
+        if config.reasoning_effort is not None
+        else None
+    )
     resp = client.chat.completions.create(
         model=config.model,
-        temperature=0.0,
+        temperature=config.temperature,
+        max_tokens=config.max_tokens,
+        extra_body=extra_body,
         messages=[
             {
                 "role": "system",
@@ -351,12 +380,15 @@ def _run_baseline_mode(config: LLMConfig, run_index: int) -> RunMetrics:
         p_tok = _approx_tokens(BASELINE_REQUIREMENTS_PROMPT)
         c_tok = _approx_tokens(content)
 
-    # Check if baseline compiles as valid Python (freeform single-shot baseline)
-    passed = True
-    try:
-        compile(_extract_code(content), "<baseline>", "exec")
-    except SyntaxError:
-        passed = False
+    # Check if baseline finished without truncation and compiles as valid Python.
+    finish_reason = resp.choices[0].finish_reason
+    extracted = _extract_code(content)
+    passed = finish_reason != "length" and bool(extracted.strip())
+    if passed:
+        try:
+            compile(extracted, "<baseline>", "exec")
+        except SyntaxError:
+            passed = False
 
     return RunMetrics(
         mode="baseline",

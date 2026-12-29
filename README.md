@@ -73,6 +73,8 @@ Controlled parallel run building the same Coupons Service (FastAPI + SQLAlchemy 
 | **Business Logic I/O Leaks** | `sqlalchemy` leaked into `service.py` | **0 leaks (`Effects` Protocol)** | Strict boundary enforced |
 | **Black-Box SQLite + HTTP Conformance** | 11 / 12 | **12 / 12** | **100% conformance** |
 
+> **Local 9B Open-Weights Proof (Ollama):** On the async `coupons` benchmark (`benchmarks/run_llm_benchmark.py`), a local 9B `Q4_K_M` model hit its `4,096`-token output cap (543 incomplete lines) in freeform mode, whereas under `jigspec` it authored an **81-line** handler using **21% fewer total completion tokens across 5 closed-loop iterations**—automatically repairing **2 `Pyright` type errors + 2 `Hypothesis` invariant counterexamples** to pass 100% green ([full results](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md#4-local-9b-open-weights-llm-benchmark-ollama-closed-loop-self-repair)).
+
 Reproduce every number locally:
 ```bash
 python benchmarks/run_benchmarks.py
@@ -191,7 +193,7 @@ jigspec scaffold-runtime specs/orders.spec.yaml
 jigspec from-openapi openapi.json --module orders --out specs/orders.spec.yaml
 ```
 
-### What `.spec.yaml` & CLI Support (`v0.6.0`)
+### What `.spec.yaml` & CLI Support (`v0.6.1`)
 - **Native AI Coding-Agent Integration (Antigravity, Claude Code, Codex, Cursor):**
   - `jigspec install-agent --agent all --with-mcp` installs the portable `jigspec` `SKILL.md`, `AGENTS.md`/`CLAUDE.md`, **PreToolUse guard hooks** (`jigspec guard-hook`) that physically block edits inside `generated/`, and MCP configs (`.agents/mcp_config.json` & `.mcp.json`).
   - `jigspec mcp` runs a **zero-dependency MCP JSON-RPC 2.0 stdio server** exposing `jigspec_build`, `jigspec_verify`, `jigspec_check`, `jigspec_scaffold_runtime`, `jigspec_from_openapi`, and `jigspec_eject` directly to your coding agent — no separate `OPENAI_API_KEY` required!
@@ -223,6 +225,10 @@ jigspec build examples/python-domain/specs/shipping.spec.yaml --max-retries 3
 # Local Ollama (OpenAI-compatible endpoint)
 export JIGSPEC_LLM_BASE_URL="http://127.0.0.1:11434/v1"
 export JIGSPEC_LLM_MODEL="qwen2.5-coder:7b"
+# Optional tuning for local/thinking models (e.g. Qwen3/Qwen3.5/DeepSeek-R1):
+# export JIGSPEC_LLM_REASONING_EFFORT="none"   # none | minimal | low | medium | high
+# export JIGSPEC_LLM_TEMPERATURE="0.2"
+# export JIGSPEC_LLM_MAX_TOKENS="4096"
 jigspec build examples/python-domain/specs/shipping.spec.yaml --max-retries 3
 ```
 
