@@ -73,7 +73,7 @@ Controlled parallel run building the same Coupons Service (FastAPI + SQLAlchemy 
 | **Business Logic I/O Leaks** | `sqlalchemy` leaked into `service.py` | **0 leaks (`Effects` Protocol)** | Strict boundary enforced |
 | **Black-Box SQLite + HTTP Conformance** | 11 / 12 | **12 / 12** | **100% conformance** |
 
-> **Local 9B Open-Weights Proof (Ollama):** On the async `coupons` benchmark (`benchmarks/run_llm_benchmark.py`), a local 9B `Q4_K_M` model hit its `4,096`-token output cap (543 incomplete lines) in freeform mode, whereas under `jigspec` it authored an **81-line** handler using **21% fewer total completion tokens across 5 closed-loop iterations**—automatically repairing **2 `Pyright` type errors + 2 `Hypothesis` invariant counterexamples** to pass 100% green ([full results](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md#4-local-9b-open-weights-llm-benchmark-ollama-closed-loop-self-repair)).
+> **Local 12 GB VRAM Open-Weights Proof (Ollama):** On the async `coupons` benchmark (`benchmarks/run_llm_benchmark.py`), **`gemma4:12b`** (`Q4_K_M`, 7.04 GB) passed `Pyright --strict` + all 5 `Hypothesis` invariants on the **first attempt in 41.4 s** (**1.85x faster**, **-57.9% completion tokens** vs. freeform); a **9B Qwen3.5** model (`ornith-1.5:9b-128k`) was rescued from freeform truncation via **2 `Pyright` + 2 `Hypothesis` self-repairs** (-21% output tokens); and **`qwen2.5-coder:14b`** was blocked fail-fast across 5 strict-typing failures ([3-model matrix](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md#4-local-open-weights-llm-benchmark-12-gb-vram-consumer-gpu-via-ollama)).
 
 Reproduce every number locally:
 ```bash
