@@ -32,6 +32,12 @@ from jigspec.llm_runner import LLMConfig, generate_handler_with_llm
 from jigspec.mcp_server import serve_stdio
 from jigspec.openapi_importer import import_openapi
 from jigspec.spec_schema import TargetName, load_spec, resolve_project_root
+from jigspec.template_kit import (
+    build_template_extraction_prompt,
+    copy_builtin_templates,
+    list_builtin_templates,
+    test_templates_dir,
+)
 from jigspec.verifier import verify_module
 
 app = typer.Typer(
@@ -39,6 +45,12 @@ app = typer.Typer(
     help="Contract-driven meta-framework separating deterministic codegen from an LLM sandbox.",
     no_args_is_help=True,
 )
+templates_app = typer.Typer(
+    name="templates",
+    help="List, export, AI-extract, and closed-loop test custom `.j2` templates.",
+    no_args_is_help=True,
+)
+app.add_typer(templates_app, name="templates")
 console = Console()
 
 
@@ -536,3 +548,175 @@ def install_agent_cmd(
             ".agents/mcp_config.json into ~/.gemini/config/mcp_config.json to enable `jigspec` "
             "tools globally.[/dim]"
         )
+
+
+@templates_app.command("list")
+def templates_list_cmd(
+    target: Annotated[
+        str | None,
+        typer.Option(
+            "--target",
+            help="Filter by target or group (`fullstack-react`, `python-sdk`, `runtime`, etc.).",
+        ),
+    ] = None,
+) -> None:
+    """List built-in `.j2` templates with target membership and line counts."""
+    items = list_builtin_templates(target=target)
+    table = Table(title="Built-in jigspec Templates")
+    table.add_column("Template", style="cyan")
+    table.add_column("Targets", style="magenta")
+    table.add_column("LOC", justify="right")
+    table.add_column("Purpose")
+    for item in items:
+        table.add_row(item.name, ", ".join(item.targets), str(item.lines), item.description)
+    console.print(table)
+
+
+@templates_app.command("copy")
+def templates_copy_cmd(
+    selector: Annotated[
+        str,
+        typer.Argument(
+            help="Template path/basename (e.g. `backend/route_fastapi.py.j2`), target pack "
+            "(`python-sdk`), group (`runtime`), or `all`.",
+        ),
+    ],
+    out: Annotated[
+        Path,
+        typer.Option(
+            "--out",
+            help="Destination directory to pass later to `--templates-dir`.",
+        ),
+    ] = Path("templates"),
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Overwrite existing template files in `--out`.",
+        ),
+    ] = False,
+) -> None:
+    """Export built-in `.j2` templates so Tech Leads can override only what they need."""
+    try:
+        res = copy_builtin_templates(selector, out, force=force)
+    except (FileNotFoundError, ValueError) as exc:
+        console.print(f"[bold red]Template copy error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    console.print(
+        f"[bold green]Exported templates[/bold green] into [cyan]{res.out_dir}[/cyan]:"
+    )
+    for rel in res.copied:
+        console.print(f"  + {rel}")
+    if res.skipped:
+        console.print("[yellow]Skipped existing files (use --force to overwrite):[/yellow]")
+        for rel in res.skipped:
+            console.print(f"  = {rel}")
+
+
+@templates_app.command("prompt")
+def templates_prompt_cmd(
+    template_name: Annotated[
+        str,
+        typer.Argument(
+            help="Built-in template to adapt (e.g. `backend/route_fastapi.py.j2` or "
+            "`api_client.ts.j2`).",
+        ),
+    ],
+    reference: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--reference",
+            "-r",
+            help="Validated production source file(s) to extract conventions from.",
+        ),
+    ] = None,
+    notes: Annotated[
+        str | None,
+        typer.Option(
+            "--notes",
+            help="Extra team conventions or requirements to include in the prompt.",
+        ),
+    ] = None,
+    templates_dir: Annotated[
+        str,
+        typer.Option(
+            "--templates-dir",
+            help="Target override directory path referenced in the generated prompt.",
+        ),
+    ] = "./templates",
+    out: Annotated[
+        Path | None,
+        typer.Option(
+            "--out",
+            help="Optional file path to save the prompt instead of printing to stdout.",
+        ),
+    ] = None,
+) -> None:
+    """Generate a ready-to-use AI prompt to extract a `.j2` override from validated code."""
+    try:
+        prompt_text = build_template_extraction_prompt(
+            template_name,
+            reference_files=reference,
+            notes=notes,
+            templates_dir_hint=templates_dir,
+        )
+    except (FileNotFoundError, ValueError) as exc:
+        console.print(f"[bold red]Template prompt error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(prompt_text, encoding="utf-8")
+        console.print(f"[bold green]Wrote AI template prompt[/bold green] -> [cyan]{out}[/cyan]")
+    else:
+        typer.echo(prompt_text, nl=False)
+
+
+@templates_app.command("test")
+def templates_test_cmd(
+    templates_dir: Annotated[
+        Path,
+        typer.Argument(help="Directory containing custom `.j2` template overrides."),
+    ],
+    target: Annotated[
+        TargetName,
+        typer.Option(
+            "--target",
+            help="Reference target pack to validate overrides against.",
+        ),
+    ] = "python-sdk",
+    json_output: Annotated[
+        bool,
+        typer.Option(
+            "--json",
+            help="Always print compact JSON output (for AI agents and CI).",
+        ),
+    ] = False,
+) -> None:
+    """Validate a custom `--templates-dir` via Jinja -> Ruff -> Pyright strict -> Hypothesis."""
+    try:
+        result = test_templates_dir(templates_dir, target=target)
+    except FileNotFoundError as exc:
+        console.print(f"[bold red]Template test error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if json_output:
+        typer.echo(result.to_compact_json())
+    elif result.ok:
+        console.print(
+            Panel.fit(
+                f"[bold green]PASS[/bold green] — Templates in [cyan]{templates_dir}[/cyan] "
+                "passed Jinja + Ruff + Pyright (strict) + Hypothesis "
+                f"([magenta]{target}[/magenta])",
+                border_style="green",
+            )
+        )
+    else:
+        console.print(
+            f"[bold red]Template test FAILED[/bold red] at stage [yellow]{result.stage}[/yellow]:"
+        )
+        console.print(result.to_compact_json())
+
+    if not result.ok:
+        raise typer.Exit(code=1)

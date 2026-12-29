@@ -23,6 +23,7 @@ from jigspec.codegen import (
 )
 from jigspec.openapi_importer import import_openapi
 from jigspec.spec_schema import TargetName, load_spec, resolve_project_root
+from jigspec.template_kit import build_template_extraction_prompt, test_templates_dir
 from jigspec.verifier import verify_module
 
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-03-26", "2024-11-05")
@@ -178,6 +179,63 @@ _TOOL_DEFINITIONS: list[dict[str, object]] = [
                 },
             },
             "required": ["module_name"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "jigspec_templates_prompt",
+        "description": (
+            "Generate a structured AI prompt (including full Jinja2 context reference and built-in "
+            "template) to extract a custom `.j2` override from validated production code."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "template_name": {
+                    "type": "string",
+                    "description": (
+                        "Built-in template path or basename (e.g. `backend/route_fastapi.py.j2`)."
+                    ),
+                },
+                "reference_files": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional paths to validated production source files.",
+                },
+                "notes": {
+                    "type": "string",
+                    "description": "Optional team conventions or extra requirements.",
+                },
+                "templates_dir": {
+                    "type": "string",
+                    "description": "Target override directory hint (defaults to './templates').",
+                    "default": "./templates",
+                },
+            },
+            "required": ["template_name"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "jigspec_templates_test",
+        "description": (
+            "Validate a custom `--templates-dir` directory in an isolated temp workspace using "
+            "Jinja rendering -> Ruff -> Pyright --strict -> Pytest/Hypothesis."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "templates_dir": {
+                    "type": "string",
+                    "description": "Path to the directory containing custom `.j2` overrides.",
+                },
+                "target": {
+                    "type": "string",
+                    "enum": ["fullstack-react", "python-ssr", "python-domain", "python-sdk"],
+                    "default": "python-sdk",
+                },
+            },
+            "required": ["templates_dir"],
             "additionalProperties": False,
         },
     },
@@ -362,6 +420,44 @@ def _dispatch_tool(name: str, args: dict[str, object]) -> tuple[str, bool]:
                 ),
                 False,
             )
+
+        if name == "jigspec_templates_prompt":
+            template_name = _str_arg(args, "template_name")
+            raw_refs = args.get("reference_files")
+            ref_paths: list[Path] = []
+            if raw_refs is not None:
+                if not isinstance(raw_refs, list):
+                    raise ValueError("Argument 'reference_files' must be a list of file paths")
+                for item in cast(list[object], raw_refs):
+                    if not isinstance(item, str) or not item.strip():
+                        raise ValueError("Each reference_files entry must be a non-empty string")
+                    ref_paths.append(Path(item))
+            notes = _opt_str_arg(args, "notes")
+            tpl_hint = _opt_str_arg(args, "templates_dir") or "./templates"
+            prompt_text = build_template_extraction_prompt(
+                template_name,
+                reference_files=ref_paths or None,
+                notes=notes,
+                templates_dir_hint=tpl_hint,
+            )
+            return prompt_text, False
+
+        if name == "jigspec_templates_test":
+            tpl_dir = Path(_str_arg(args, "templates_dir"))
+            target_raw = _opt_str_arg(args, "target") or "python-sdk"
+            target: TargetName
+            if target_raw == "fullstack-react":
+                target = "fullstack-react"
+            elif target_raw == "python-ssr":
+                target = "python-ssr"
+            elif target_raw == "python-domain":
+                target = "python-domain"
+            elif target_raw == "python-sdk":
+                target = "python-sdk"
+            else:
+                raise ValueError(f"Unsupported target: {target_raw!r}")
+            t_res = test_templates_dir(tpl_dir, target=target)
+            return t_res.to_compact_json(), not t_res.ok
 
         return json.dumps({"ok": False, "error": f"Unknown tool: {name}"}), True
     except (FileNotFoundError, FileExistsError, RuntimeError, ValueError, ValidationError) as exc:

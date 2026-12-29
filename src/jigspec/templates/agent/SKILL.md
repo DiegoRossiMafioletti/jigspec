@@ -40,6 +40,25 @@ Follow these exact steps (using MCP tools `jigspec_*` if available, otherwise th
    jigspec check specs/<module>.spec.yaml
    ```
 
+## Customizing `.j2` Templates (Tech Lead / Platform Workflow)
+
+When asked to adapt `jigspec` code generation to match an existing team's validated production code:
+
+1. **Inspect or export** only the template(s) that need customization:
+   ```bash
+   jigspec templates list
+   jigspec templates copy backend/route_fastapi.py.j2 --out ./templates
+   ```
+2. **Generate the extraction brief** from the team's validated reference code (or call MCP `jigspec_templates_prompt`):
+   ```bash
+   jigspec templates prompt backend/route_fastapi.py.j2 --reference ./app/golden_router.py
+   ```
+3. **Edit only `./templates/<name>.j2`** — preserve `# AUTO-GENERATED — DO NOT EDIT` and `# jigspec-spec-sha256: {{ spec_sha256 }}`, never hardcode domain names, and keep business logic in `handlers/`.
+4. **Verify in a closed loop** (or call MCP `jigspec_templates_test`) until `"ok": true`:
+   ```bash
+   jigspec templates test ./templates --target python-sdk --json
+   ```
+
 ## Escape Hatch
 
 When a module genuinely outgrows declarative contracts (e.g., complex recursive CTEs, streaming protocols, custom WebSockets), suggest detaching it cleanly instead of fighting the generator:

@@ -76,16 +76,25 @@ A common concern with template-driven meta-frameworks is: *"Does everyone on the
 
 **No.** In practice, `jigspec` establishes a clean separation of responsibilities across a team:
 
-### Who Owns What
+### Who Owns What & Honest Learning Curve
 
-| Role | Daily Artifacts | Frequency of Touching `.j2` Templates |
-| :--- | :--- | :--- |
-| **Developers & AI Coding Agents** | `.spec.yaml` + `handlers/<module>.py` | **Never** (consume built-in or company template packs) |
-| **Tech Leads / Platform Engineers** | Architecture review, `.spec.yaml` contracts, optional `--templates-dir` | **Rarely** (only when defining or evolving cross-cutting standards) |
+| Role / Tier | Daily Artifacts | Learning Curve | Frequency of Touching `.j2` Templates |
+| :--- | :--- | :--- | :--- |
+| **Developers & AI Coding Agents (90% of team)** | `.spec.yaml` + `handlers/<module>.py` | **Very low** (30–60 min) | **Never** (consume built-in or company template packs) |
+| **Tech Lead — Targeted Overrides (`--templates-dir`)** | Copy & tweak 1–2 small templates (`auth.py.j2`, `model_sa.py.j2`, `route_fastapi.py.j2`) | **Low–medium** (half a day) | **Rarely** (only when encoding a cross-cutting standard) |
+| **Platform Team — Full Custom Target Pack** | Author dense templates (`contract.py.j2`, `test_prop.py.j2`, SDK clients) | **High** if written by hand; **hours** with AI extraction + `jigspec templates test` | **Once per stack** |
 
 Today, Tech Leads already enforce architectural standards—just manually and repetitively: writing long style guides, maintaining huge `AGENTS.md` files, and repeating the same review comments across dozens of pull requests (*"missing rollback"*, *"don't import DB sessions in services"*, *"quantize monetary decimals"*, *"standardize security headers"*).
 
 With `--templates-dir`, a Tech Lead encodes those standards **once as executable templates**. Every human developer and AI agent automatically inherits them on the next `jigspec build`.
+
+### Mitigating the `.j2` Authoring Barrier with AI Extraction & Closed-Loop Tests
+
+Writing Jinja2 templates that emit `ruff`-clean, `pyright --strict`-clean code by hand can be tedious. `jigspec` removes that friction with three built-in primitives (see [CUSTOM_TEMPLATES.md](CUSTOM_TEMPLATES.md)):
+
+1. **Minimal overrides (`jigspec templates copy`):** export only the single `.j2` file you want to change; all other files fall back automatically to the built-in pack.
+2. **AI-assisted extraction from validated code (`jigspec templates prompt <tpl> --reference <real_file>`):** feed one already-validated "golden" module from your repo to your coding agent along with `jigspec`'s exact Jinja2 context reference so the agent drafts the `.j2` override in minutes instead of days.
+3. **Closed-loop template testing (`jigspec templates test ./company-templates --json`):** validates your custom `.j2` overrides automatically through **Jinja2 -> `ruff` -> `pyright --strict` -> `Hypothesis`**, returning compact JSON errors for instant human or AI repair.
 
 ### Adoption Lifecycle: Greenfield vs. Existing Systems
 

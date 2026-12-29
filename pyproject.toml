@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "jigspec"
-version = "0.6.1"
+version = "0.7.0"
 description = "Contract-driven meta-framework separating deterministic codegen from a capability-scoped LLM sandbox verified by Pyright strict and Hypothesis."
 readme = "README.md"
 requires-python = ">=3.12"

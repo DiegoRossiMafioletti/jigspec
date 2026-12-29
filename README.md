@@ -29,7 +29,7 @@
 - **Zero lock-in:** run `jigspec eject <module>` at any time to detach generated files into plain, editable code.
 - **Works with any LLM (or offline):** OpenAI-compatible APIs, local Ollama (`JIGSPEC_LLM_BASE_URL`), or `--no-llm`.
 
-> Read the full architectural rationale, team adoption lifecycle (greenfield vs. existing systems), and Tech Lead template workflow in [**Why `jigspec`?**](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/WHY_JIGSPEC.md), and the reproducible metrics in [**Benchmarks**](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md).
+> Read the full architectural rationale and team adoption lifecycle in [**Why `jigspec`?**](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/WHY_JIGSPEC.md), the AI-assisted Tech Lead guide in [**Custom Templates**](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/CUSTOM_TEMPLATES.md), and the reproducible metrics in [**Benchmarks**](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md).
 
 ---
 
@@ -193,7 +193,11 @@ jigspec scaffold-runtime specs/orders.spec.yaml
 jigspec from-openapi openapi.json --module orders --out specs/orders.spec.yaml
 ```
 
-### What `.spec.yaml` & CLI Support (`v0.6.1`)
+### What `.spec.yaml` & CLI Support (`v0.7.0`)
+- **Tech Lead Template Kit & AI Extraction (`jigspec templates`):**
+  - `jigspec templates list` and `jigspec templates copy <name_or_target> --out ./templates` export only the `.j2` files you want to override (everything else falls back to built-in templates).
+  - `jigspec templates prompt <template> --reference <validated_code.py>` generates a structured AI prompt (including `codegen.py`'s full Jinja2 context + built-in reference template) to extract a `.j2` override from already-validated production code.
+  - `jigspec templates test ./templates --target python-sdk --json` validates custom `.j2` templates in a closed fail-fast loop (**Jinja2 -> `ruff` -> `pyright --strict` -> `Hypothesis`**), also exposed via MCP (`jigspec_templates_prompt`, `jigspec_templates_test`). See [`docs/CUSTOM_TEMPLATES.md`](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/CUSTOM_TEMPLATES.md).
 - **Native AI Coding-Agent Integration (Antigravity, Claude Code, Codex, Cursor):**
   - `jigspec install-agent --agent all --with-mcp` installs the portable `jigspec` `SKILL.md`, `AGENTS.md`/`CLAUDE.md`, **PreToolUse guard hooks** (`jigspec guard-hook`) that physically block edits inside `generated/`, and MCP configs (`.agents/mcp_config.json` & `.mcp.json`).
   - `jigspec mcp` runs a **zero-dependency MCP JSON-RPC 2.0 stdio server** exposing `jigspec_build`, `jigspec_verify`, `jigspec_check`, `jigspec_scaffold_runtime`, `jigspec_from_openapi`, and `jigspec_eject` directly to your coding agent — no separate `OPENAI_API_KEY` required!
@@ -232,10 +236,20 @@ export JIGSPEC_LLM_MODEL="qwen2.5-coder:7b"
 jigspec build examples/python-domain/specs/shipping.spec.yaml --max-retries 3
 ```
 
-### 4. Override templates or eject a module
+### 4. Override templates (with AI extraction & testing) or eject a module
 
 ```bash
-# Override any .j2 template without modifying jigspec
+# Inspect and export only the `.j2` template(s) you want to customize
+jigspec templates list
+jigspec templates copy backend/route_fastapi.py.j2 --out ./my-templates
+
+# Generate an AI prompt to extract `.j2` conventions from a validated production file
+jigspec templates prompt backend/route_fastapi.py.j2 --reference ./app/orders_router.py
+
+# Validate custom templates in a closed loop (Jinja -> Ruff -> Pyright strict -> Hypothesis)
+jigspec templates test ./my-templates --target python-sdk --json
+
+# Build using your custom template overrides
 jigspec build examples/python-domain/specs/shipping.spec.yaml --no-llm --templates-dir ./my-templates
 
 # Escape hatch: detach generated files into plain editable source code

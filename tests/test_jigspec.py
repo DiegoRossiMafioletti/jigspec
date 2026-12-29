@@ -2377,6 +2377,139 @@ def test_v061_llm_runner_config_think_stripping_and_stub_prompt(
     assert "def handle_calculate_shipping(" in user_p
 
 
+def test_v070_templates_list_copy_prompt_test_and_mcp(tmp_path: Path) -> None:
+    """Verify v0.7.0 Tech Lead template kit: list, copy, AI extraction prompt,
+    closed-loop template testing (passed, jinja error, ruff error), and MCP tools.
+    """
+    import json
+
+    from jigspec.mcp_server import handle_jsonrpc_message
+    from jigspec.template_kit import (
+        build_template_extraction_prompt,
+        copy_builtin_templates,
+        list_builtin_templates,
+        test_templates_dir,
+    )
+
+    # 1. list_builtin_templates
+    all_tpls = list_builtin_templates()
+    assert len(all_tpls) >= 15
+    domain_tpls = list_builtin_templates(target="python-domain")
+    assert any(t.name == "domain/service.py.j2" for t in domain_tpls)
+    assert all(t.name != "frontend/api_client.ts.j2" for t in domain_tpls)
+
+    # 2. copy_builtin_templates (basename resolution, skip existing, force overwrite)
+    out_dir = tmp_path / "custom_tpls"
+    res1 = copy_builtin_templates("service.py.j2", out_dir)
+    assert res1.copied == ["domain/service.py.j2"]
+    assert res1.skipped == []
+    assert (out_dir / "domain" / "service.py.j2").is_file()
+
+    res2 = copy_builtin_templates("domain/service.py.j2", out_dir)
+    assert res2.copied == []
+    assert res2.skipped == ["domain/service.py.j2"]
+
+    res3 = copy_builtin_templates("domain/service.py.j2", out_dir, force=True)
+    assert res3.copied == ["domain/service.py.j2"]
+
+    # 3. build_template_extraction_prompt with a real validated reference file
+    ref_file = tmp_path / "golden_router.py"
+    ref_file.write_text(
+        '"""Golden router."""\n\nfrom fastapi import APIRouter\nrouter = APIRouter()\n',
+        encoding="utf-8",
+    )
+    prompt = build_template_extraction_prompt(
+        "backend/route_fastapi.py.j2",
+        reference_files=[ref_file],
+        notes="Attach X-Request-ID header.",
+        templates_dir_hint="./company-templates",
+    )
+    assert "# AI Template-Extraction Brief: `backend/route_fastapi.py.j2`" in prompt
+    assert "## Available Jinja2 Context Variables & Helpers" in prompt
+    assert "from fastapi import APIRouter" in prompt
+    assert "Attach X-Request-ID header." in prompt
+    assert "jigspec templates test ./company-templates --target" in prompt
+
+    # 4. test_templates_dir PASS on valid override (both python-domain and python-sdk CRUD)
+    ok_res = test_templates_dir(out_dir, target="python-domain")
+    assert ok_res.ok, ok_res.to_compact_json()
+    assert ok_res.stage == "passed"
+    assert ok_res.overrides_found == ["domain/service.py.j2"]
+
+    sdk_res = test_templates_dir(out_dir, target="python-sdk")
+    assert sdk_res.ok, sdk_res.to_compact_json()
+    assert sdk_res.stage == "passed"
+
+    # 5. test_templates_dir fails fast at `ruff` on unused import
+    service_tpl = out_dir / "domain" / "service.py.j2"
+    orig_src = service_tpl.read_text(encoding="utf-8")
+    service_tpl.write_text(
+        orig_src.replace(
+            "from __future__ import annotations\n",
+            "from __future__ import annotations\n\nimport os\n",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    ruff_fail = test_templates_dir(out_dir, target="python-domain")
+    assert not ruff_fail.ok
+    assert ruff_fail.stage == "ruff"
+    assert any("F401" in e.message for e in ruff_fail.errors)
+
+    # 6. test_templates_dir fails fast at `jinja` on broken template syntax
+    service_tpl.write_text("{% if broken %}\n", encoding="utf-8")
+    jinja_fail = test_templates_dir(out_dir, target="python-domain")
+    assert not jinja_fail.ok
+    assert jinja_fail.stage == "jinja"
+
+    # Restore valid template and verify MCP tools (`jigspec_templates_prompt` & `_test`)
+    service_tpl.write_text(orig_src, encoding="utf-8")
+    list_resp = handle_jsonrpc_message({"jsonrpc": "2.0", "id": 10, "method": "tools/list"})
+    assert list_resp is not None
+    tool_names = {t["name"] for t in list_resp["result"]["tools"]}  # type: ignore[index]
+    assert "jigspec_templates_prompt" in tool_names
+    assert "jigspec_templates_test" in tool_names
+
+    mcp_prompt = handle_jsonrpc_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 11,
+            "method": "tools/call",
+            "params": {
+                "name": "jigspec_templates_prompt",
+                "arguments": {
+                    "template_name": "domain/service.py.j2",
+                    "reference_files": [str(ref_file)],
+                },
+            },
+        }
+    )
+    assert mcp_prompt is not None
+    assert not mcp_prompt["result"]["isError"]  # type: ignore[index]
+    assert "golden_router.py" in mcp_prompt["result"]["content"][0]["text"]  # type: ignore[index]
+
+    mcp_test = handle_jsonrpc_message(
+        {
+            "jsonrpc": "2.0",
+            "id": 12,
+            "method": "tools/call",
+            "params": {
+                "name": "jigspec_templates_test",
+                "arguments": {
+                    "templates_dir": str(out_dir),
+                    "target": "python-domain",
+                },
+            },
+        }
+    )
+    assert mcp_test is not None
+    assert not mcp_test["result"]["isError"]  # type: ignore[index]
+    payload = json.loads(mcp_test["result"]["content"][0]["text"])  # type: ignore[index]
+    assert payload["ok"] is True
+    assert payload["stage"] == "passed"
+
+
+
 
 
 
