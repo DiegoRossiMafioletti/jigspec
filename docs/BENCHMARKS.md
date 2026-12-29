@@ -16,12 +16,25 @@ python benchmarks/run_benchmarks.py --json
 
 **Question:** *How much boilerplate is removed from the LLM's editable surface and prompt context across all four target stacks?*
 
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/bench-surface-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/bench-surface.svg" />
+    <img src="./assets/bench-surface.svg" alt="LLM Editable Surface and Context Reduction across all 4 target packs" width="100%" />
+  </picture>
+</p>
+
+<details>
+<summary>Exact raw numbers (table)</summary>
+
 | Target Pack | Module | Spec LOC | Generated Files | Generated LOC | Handler LOC (LLM Sandbox) | LLM Surface Reduction | Prompt Context (Surgical / Full Module) | Prompt Token Reduction | Codegen Time | Runtime `jigspec` Imports |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
 | `fullstack-react` | `orders` | 91 | 8 | 255 | **31** | **89.2%** | 1,143 / 4,077 tok | **72.0%** | 64.9 ms | **0** |
 | `python-ssr` | `tasks` | 85 | 10 | 306 | **21** | **93.6%** | 958 / 4,382 tok | **78.1%** | 78.7 ms | **0** |
 | `python-domain` | `shipping` | 79 | 6 | 137 | **31** | **81.5%** | 747 / 1,661 tok | **55.0%** | 50.6 ms | **0** |
 | `python-sdk` | `shipments` | 94 | 9 | 280 | **34** | **89.2%** | 1,204 / 4,462 tok | **73.0%** | 65.9 ms | **0** |
+
+</details>
 
 ### Key Takeaways
 - **81.5%–93.6% smaller LLM write surface:** Instead of generating and maintaining 168–327 non-empty lines across 6–10 files, the LLM only touches a single 21–34 LOC handler file.
@@ -89,6 +102,17 @@ Each mutation is injected into an isolated temporary copy of the target project 
 
 ### Measured A/B Results
 
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/bench-agent-ab-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/bench-agent-ab.svg" />
+    <img src="./assets/bench-agent-ab.svg" alt="Live Coding-Agent A/B Benchmark: Freeform Baseline vs jigspec" width="100%" />
+  </picture>
+</p>
+
+<details>
+<summary>Exact raw numbers (table)</summary>
+
 | Metric | Freeform Baseline Agent | `jigspec` Agent | Delta / Improvement |
 | :--- | ---: | ---: | :--- |
 | **Wall-Clock Completion Time** | 370 s (6m 10s) | **146 s (2m 26s)** | **2.53x faster (-60.5%)** |
@@ -102,6 +126,8 @@ Each mutation is injected into an isolated temporary copy of the target project 
 | **Verification Passes After Implementation** | 4 fix cycles (Pyright, 24 Ruff, 2 SDK test failures) | **1st-try PASS** (`verify` + `check` + `pyright` + `ruff`) | Zero repair cycles |
 | **Business Logic I/O Leaks (`sqlalchemy`/`fastapi`)** | **1 (`sqlalchemy` imported in `service.py`)** | **0 (pure `Effects` Protocol)** | Strict isolation enforced |
 | **Black-Box HTTP + Real SQLite Conformance** | 11 / 12 *(flat 409 JSON vs. nested `detail`)* | **12 / 12** | **100% conformance** |
+
+</details>
 
 ### Honest Nuances Observed
 - **Where Baseline went deeper:** The freeform agent wrote a custom SQLAlchemy `UTCDateTime` `TypeDecorator` for SQLite timezone preservation and 53 hand-written unit/SDK integration tests (whereas `jigspec` auto-generated 7 Hypothesis property tests and standard `DateTime(timezone=True)`).
@@ -128,6 +154,17 @@ Measured live via [`benchmarks/run_llm_benchmark.py`](../benchmarks/run_llm_benc
 
 ### 4b. 3-Model A/B Matrix on Async `coupons` (`python-sdk`, 3 routes, RBAC, 5 invariants)
 
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./assets/bench-local-12gb-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./assets/bench-local-12gb.svg" />
+    <img src="./assets/bench-local-12gb.svg" alt="Local 12 GB VRAM Ollama Benchmark across gemma4:12b, ornith-1.5:9b-128k, and qwen2.5-coder:14b" width="100%" />
+  </picture>
+</p>
+
+<details>
+<summary>Exact raw numbers (table)</summary>
+
 | Local Model (12 GB VRAM, `Q4_K_M`) | Mode | Result | Attempts | Prompt Tokens | Completion Tokens | LLM-Generated LOC | Wall-Clock Time | Pyright Gate | Hypothesis Gate |
 | :--- | :--- | :---: | :---: | ---: | ---: | ---: | ---: | :---: | :---: |
 | **`gemma4:12b`** *(7.04 GB, Gemma 4)* | Freeform Baseline | Syntax OK *(unverified)* | 1 | 370 | 2,330 | 244 | 76.7 s | N/A | N/A |
@@ -136,6 +173,8 @@ Measured live via [`benchmarks/run_llm_benchmark.py`](../benchmarks/run_llm_benc
 | **`ornith-1.5:9b-128k`** *(6.10 GB, Qwen3.5)* | **`jigspec` Sandbox** | **PASS (self-repaired)** | 5 | 17,522 | **3,234** (**-21.0%**) | **81** | 124.6 s | **2 repaired** | **2 repaired** |
 | **`qwen2.5-coder:14b`** *(8.37 GB, Qwen2.5)* | Freeform Baseline | Syntax OK *(unverified)* | 1 | 348 | 2,089 | 223 | 73.1 s | N/A | N/A |
 | **`qwen2.5-coder:14b`** *(8.37 GB, Qwen2.5)* | **`jigspec` Sandbox** | **FAIL (blocked by Pyright)** | 5 | 16,626 | 3,097 | 83 | 139.2 s | **5 blocked** | 0 *(fail-fast)* |
+
+</details>
 
 ### Key Takeaways for Local / Small Models
 - **First-try verified delivery on a 12 GB consumer GPU (`gemma4:12b`):** Gemma 4 12B passed both `Pyright --strict` and all 5 `Hypothesis` invariants on **attempt 1** in **41.4 s**—**1.85x faster (-46.0%)** than freeform generation while cutting completion tokens by **57.9%** (`980` vs. `2,330`).

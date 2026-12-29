@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 382" width="840" height="382" role="img" aria-label="Local 12 GB VRAM Ollama Benchmark across 3 model families">
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  </style>
+  <rect x="1" y="1" width="838" height="380" rx="14" fill="#141417" stroke="#27272a" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="26" y="34" class="sans" fill="#fafafa" font-size="17" font-weight="700">Local Open-Weights Models on 12 GB VRAM (Ollama, Q4_K_M)</text>
+  <text x="26" y="54" class="sans" fill="#a1a1aa" font-size="12">Async coupons module (3 routes, RBAC, 5 Hypothesis invariants, HTTPX SDK) — Output Tokens &amp; Verification Gate</text>
+
+  <!-- Dedicated Legend Row -->
+  <rect x="26" y="68" width="12" height="12" rx="3" fill="#3f3f46" stroke="#52525b" stroke-width="1"/>
+  <text x="44" y="78" class="sans" fill="#a1a1aa" font-size="11">Freeform (unverified)</text>
+  <rect x="176" y="68" width="12" height="12" rx="3" fill="#10b981"/>
+  <text x="194" y="78" class="sans" fill="#e4e4e7" font-size="11" font-weight="600">jigspec 1st-try PASS</text>
+  <rect x="330" y="68" width="12" height="12" rx="3" fill="#f59e0b"/>
+  <text x="348" y="78" class="sans" fill="#e4e4e7" font-size="11" font-weight="600">jigspec PASS (self-repaired)</text>
+  <rect x="526" y="68" width="12" height="12" rx="3" fill="#ef4444"/>
+  <text x="544" y="78" class="sans" fill="#e4e4e7" font-size="11" font-weight="600">jigspec BLOCKED (Pyright fail-fast)</text>
+
+  <line x1="26" y1="90" x2="814" y2="90" stroke="#27272a" stroke-width="1"/>
+
+  <!-- Subtle token cap reference lines -->
+  <line x1="198" y1="100" x2="198" y2="334" stroke="#27272a" stroke-width="1"/>
+  <line x1="318.0" y1="100" x2="318.0" y2="334" stroke="#27272a" stroke-width="1" stroke-dasharray="3,3"/>
+  <line x1="438" y1="100" x2="438" y2="334" stroke="#991b1b" stroke-width="1" stroke-dasharray="3,3"/>
+  <text x="198" y="352" class="mono" fill="#a1a1aa" font-size="10">0</text>
+  <text x="318.0" y="352" text-anchor="middle" class="mono" fill="#a1a1aa" font-size="10">2,048 tok</text>
+  <text x="438" y="352" text-anchor="middle" class="mono" fill="#fca5a5" font-size="10">4,096 cap</text>
+
+  <!-- Model 1: gemma4:12b -->
+  <text x="26" y="127" class="mono" fill="#e4e4e7" font-size="12.5" font-weight="700">gemma4:12b</text>
+  <text x="26" y="144" class="sans" fill="#a1a1aa" font-size="11">7.04 GB · Gemma 4</text>
+
+  <rect x="198" y="112" width="136.5" height="17" rx="4" fill="#3f3f46" stroke="#52525b" stroke-width="1"/>
+  <text x="342.5" y="124.5" class="mono" fill="#d4d4d8" font-size="10.5">2,330 tok (76.7s)</text>
+
+  <rect x="198" y="135" width="57.4" height="17" rx="4" fill="#10b981"/>
+  <text x="263.4" y="147.5" class="mono" fill="#e4e4e7" font-size="10.5" font-weight="700">980 tok (41.4s)</text>
+
+  <rect x="614" y="113" width="200" height="39" rx="8" fill="#064e3b" stroke="#059669" stroke-width="1"/>
+  <text x="714" y="129" text-anchor="middle" class="sans" fill="#6ee7b7" font-size="11" font-weight="700">1st-Try PASS (1.85x faster)</text>
+  <text x="714" y="144" text-anchor="middle" class="mono" fill="#6ee7b7" font-size="10">-57.9% output tok · 0 errors</text>
+  <!-- Model 2: ornith-1.5:9b-128k -->
+  <text x="26" y="205" class="mono" fill="#e4e4e7" font-size="12.5" font-weight="700">ornith-1.5:9b-128k</text>
+  <text x="26" y="222" class="sans" fill="#a1a1aa" font-size="11">6.10 GB · Qwen3.5</text>
+
+  <rect x="198" y="190" width="240.0" height="17" rx="4" fill="#3f3f46" stroke="#52525b" stroke-width="1"/>
+  <text x="446.0" y="202.5" class="mono" fill="#d4d4d8" font-size="10.5">4,096 tok (93.6s · cap!)</text>
+
+  <rect x="198" y="213" width="189.5" height="17" rx="4" fill="#f59e0b"/>
+  <text x="395.5" y="225.5" class="mono" fill="#e4e4e7" font-size="10.5" font-weight="700">3,234 tok (124.6s)</text>
+
+  <rect x="614" y="191" width="200" height="39" rx="8" fill="#451a03" stroke="#b45309" stroke-width="1"/>
+  <text x="714" y="207" text-anchor="middle" class="sans" fill="#fcd34d" font-size="11" font-weight="700">PASS via Self-Repair (5 att.)</text>
+  <text x="714" y="222" text-anchor="middle" class="mono" fill="#fcd34d" font-size="10">2 Pyright + 2 Hypothesis fixed</text>
+  <!-- Model 3: qwen2.5-coder:14b -->
+  <text x="26" y="283" class="mono" fill="#e4e4e7" font-size="12.5" font-weight="700">qwen2.5-coder:14b</text>
+  <text x="26" y="300" class="sans" fill="#a1a1aa" font-size="11">8.37 GB · Qwen2.5</text>
+
+  <rect x="198" y="268" width="122.4" height="17" rx="4" fill="#3f3f46" stroke="#52525b" stroke-width="1"/>
+  <text x="328.4" y="280.5" class="mono" fill="#d4d4d8" font-size="10.5">2,089 tok (73.1s)</text>
+
+  <rect x="198" y="291" width="181.5" height="17" rx="4" fill="#ef4444"/>
+  <text x="387.5" y="303.5" class="mono" fill="#e4e4e7" font-size="10.5" font-weight="700">3,097 tok (139.2s)</text>
+
+  <rect x="614" y="269" width="200" height="39" rx="8" fill="#450a0a" stroke="#991b1b" stroke-width="1"/>
+  <text x="714" y="285" text-anchor="middle" class="sans" fill="#fca5a5" font-size="11" font-weight="700">BLOCKED Fail-Fast (5 att.)</text>
+  <text x="714" y="300" text-anchor="middle" class="mono" fill="#fca5a5" font-size="10">5 Pyright strict errors caught</text>
+</svg>

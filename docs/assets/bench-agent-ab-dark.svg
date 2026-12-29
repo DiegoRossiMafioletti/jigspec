@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 412" width="840" height="412" role="img" aria-label="Live Coding-Agent A/B Benchmark: Freeform vs jigspec">
+  <style>
+    .sans { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  </style>
+  <rect x="1" y="1" width="838" height="410" rx="14" fill="#141417" stroke="#27272a" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="26" y="34" class="sans" fill="#fafafa" font-size="17" font-weight="700">Live Coding-Agent A/B Benchmark (Same Model &amp; Task)</text>
+  <text x="26" y="54" class="sans" fill="#a1a1aa" font-size="12">Coupons Service (FastAPI + SQLAlchemy 2.0 + SQLite + HTTPX SDK) — lower is better</text>
+
+  <!-- Dedicated Legend Row -->
+  <rect x="26" y="68" width="12" height="12" rx="3" fill="#3f3f46" stroke="#52525b" stroke-width="1"/>
+  <text x="44" y="78" class="sans" fill="#a1a1aa" font-size="11.5">Freeform Baseline</text>
+  <rect x="166" y="68" width="12" height="12" rx="3" fill="#f59e0b"/>
+  <text x="184" y="78" class="sans" fill="#e4e4e7" font-size="11.5" font-weight="600">jigspec</text>
+
+  <line x1="26" y1="90" x2="814" y2="90" stroke="#27272a" stroke-width="1"/>
+
+  <!-- Row 1: Wall-Clock Time -->
+  <text x="26" y="126" class="sans" fill="#e4e4e7" font-size="13.5" font-weight="600">Wall-Clock Time</text>
+  <rect x="188" y="108" width="355.0" height="17" rx="4" fill="#3f3f46" stroke="#52525b" stroke-width="1"/>
+  <text x="552.0" y="120.5" class="mono" fill="#d4d4d8" font-size="11.5">370 s</text>
+  <rect x="188" y="130" width="140.1" height="17" rx="4" fill="#f59e0b"/>
+  <text x="337.1" y="142.5" class="mono" fill="#fbbf24" font-size="11.5" font-weight="700">146 s</text>
+  <rect x="646" y="116" width="168" height="24" rx="12" fill="#064e3b" stroke="#059669" stroke-width="1"/>
+  <text x="730" y="132" text-anchor="middle" class="mono" fill="#6ee7b7" font-size="11" font-weight="700">-60.5%  (2.53x faster)</text>
+  <!-- Row 2: LLM Output Tokens -->
+  <text x="26" y="188" class="sans" fill="#e4e4e7" font-size="13.5" font-weight="600">LLM Output Tokens</text>
+  <rect x="188" y="170" width="355.0" height="17" rx="4" fill="#3f3f46" stroke="#52525b" stroke-width="1"/>
+  <text x="552.0" y="182.5" class="mono" fill="#d4d4d8" font-size="11.5">42,941</text>
+  <rect x="188" y="192" width="109.1" height="17" rx="4" fill="#f59e0b"/>
+  <text x="306.1" y="204.5" class="mono" fill="#fbbf24" font-size="11.5" font-weight="700">13,192</text>
+  <rect x="646" y="178" width="168" height="24" rx="12" fill="#064e3b" stroke="#059669" stroke-width="1"/>
+  <text x="730" y="194" text-anchor="middle" class="mono" fill="#6ee7b7" font-size="11" font-weight="700">-69.3%  (3.26x fewer)</text>
+  <!-- Row 3: Total Tokens -->
+  <text x="26" y="250" class="sans" fill="#e4e4e7" font-size="13.5" font-weight="600">Total Tokens</text>
+  <rect x="188" y="232" width="355.0" height="17" rx="4" fill="#3f3f46" stroke="#52525b" stroke-width="1"/>
+  <text x="552.0" y="244.5" class="mono" fill="#d4d4d8" font-size="11.5">1,107,480</text>
+  <rect x="188" y="254" width="224.5" height="17" rx="4" fill="#f59e0b"/>
+  <text x="421.5" y="266.5" class="mono" fill="#fbbf24" font-size="11.5" font-weight="700">700,227</text>
+  <rect x="646" y="240" width="168" height="24" rx="12" fill="#064e3b" stroke="#059669" stroke-width="1"/>
+  <text x="730" y="256" text-anchor="middle" class="mono" fill="#6ee7b7" font-size="11" font-weight="700">-36.8%  total tokens</text>
+  <!-- Row 4: Agent-Authored LOC -->
+  <text x="26" y="312" class="sans" fill="#e4e4e7" font-size="13.5" font-weight="600">Agent-Authored LOC</text>
+  <rect x="188" y="294" width="355.0" height="17" rx="4" fill="#3f3f46" stroke="#52525b" stroke-width="1"/>
+  <text x="552.0" y="306.5" class="mono" fill="#d4d4d8" font-size="11.5">1,413 LOC</text>
+  <rect x="188" y="316" width="71.6" height="17" rx="4" fill="#f59e0b"/>
+  <text x="268.6" y="328.5" class="mono" fill="#fbbf24" font-size="11.5" font-weight="700">285 LOC</text>
+  <rect x="646" y="302" width="168" height="24" rx="12" fill="#064e3b" stroke="#059669" stroke-width="1"/>
+  <text x="730" y="318" text-anchor="middle" class="mono" fill="#6ee7b7" font-size="11" font-weight="700">-79.8%  (2 vs 13 files)</text>
+
+  <!-- Bottom Quality Strip -->
+  <rect x="26" y="356" width="788" height="36" rx="8" fill="#1c1c21" stroke="#27272a" stroke-width="1"/>
+  <text x="44" y="378" class="sans" fill="#a1a1aa" font-size="11.5">Repair Cycles:</text>
+  <text x="128" y="378" class="mono" fill="#6ee7b7" font-size="11.5" font-weight="700">0 vs 4 (1st-try PASS)</text>
+  <text x="308" y="378" class="sans" fill="#a1a1aa" font-size="11.5">Business I/O Leaks:</text>
+  <text x="422" y="378" class="mono" fill="#6ee7b7" font-size="11.5" font-weight="700">0 vs 1 (sqlalchemy)</text>
+  <text x="582" y="378" class="sans" fill="#a1a1aa" font-size="11.5">SQLite Conformance:</text>
+  <text x="706" y="378" class="mono" fill="#6ee7b7" font-size="11.5" font-weight="700">12/12 vs 11/12</text>
+</svg>

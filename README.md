@@ -49,31 +49,39 @@ Instead of inventing an unproven programming language from scratch (which suffer
 
 ## Measured Results (Reproducible)
 
-Measured across all 4 built-in target packs via [`benchmarks/run_benchmarks.py`](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/benchmarks/run_benchmarks.py):
+Measured across all 4 built-in target packs via [`benchmarks/run_benchmarks.py`](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/benchmarks/run_benchmarks.py) (full raw tables in [`docs/BENCHMARKS.md`](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md)):
 
-| Metric | Measured Result |
-| :--- | :--- |
-| **LLM Editable Surface Reduction** | **81.5% – 93.6%** (handlers are 21–34 LOC vs. 137–306 generated LOC) |
-| **Surgical Prompt Context Reduction** | **55.0% – 78.1%** fewer tokens vs. full-module context |
-| **Fault-Injection Catch Rate (9 realistic LLM bugs)** | **9 / 9 (100%)** — 3 static/capability via `Pyright`, 6 behavioral via `Hypothesis` |
-| **Error Feedback Compression** | **93.2% average** (`246–359 B` compact JSON vs. `3.0–7.0 KB` raw tool output) |
-| **Deterministic Codegen Speed** | **51 – 79 ms** per module (0 tokens, 0 network calls) |
-| **Runtime Framework Overhead** | **0 imports** of `jigspec` in generated production code |
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/bench-surface-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/bench-surface.svg" />
+    <img src="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/bench-surface.svg" alt="LLM Editable Surface and Context Reduction across all 4 jigspec target packs" width="100%" />
+  </picture>
+</p>
 
 ### Live Coding-Agent A/B Benchmark (Freeform vs. `jigspec`, Same Model & Task)
 
-Controlled parallel run building the same Coupons Service (FastAPI + SQLAlchemy 2.0 + Pydantic v2 + SQLite + typed Python HTTPX SDK) from an identical requirements spec (full breakdown in [`docs/BENCHMARKS.md`](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md#3-live-coding-agent-ab-benchmark-same-model-same-requirements)):
+Controlled parallel run building the same Coupons Service (FastAPI + SQLAlchemy 2.0 + Pydantic v2 + SQLite + typed Python HTTPX SDK) from an identical requirements spec:
 
-| Metric | Freeform Agent | `jigspec` Agent | Improvement |
-| :--- | ---: | ---: | :--- |
-| **Wall-Clock Time** | 370 s (6m 10s) | **146 s (2m 26s)** | **2.53x faster (-60.5%)** |
-| **LLM Output Tokens (server-reported)** | 42,941 | **13,192** | **-69.3% (3.26x fewer)** |
-| **Total Tokens Processed** | 1,107,480 | **700,227** | **-36.8%** |
-| **Files / Lines Authored by Agent** | 13 files / 1,413 LOC | **2 files / 285 LOC** | **-84.6% files / -79.8% LOC** |
-| **Business Logic I/O Leaks** | `sqlalchemy` leaked into `service.py` | **0 leaks (`Effects` Protocol)** | Strict boundary enforced |
-| **Black-Box SQLite + HTTP Conformance** | 11 / 12 | **12 / 12** | **100% conformance** |
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/bench-agent-ab-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/bench-agent-ab.svg" />
+    <img src="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/bench-agent-ab.svg" alt="Live Coding-Agent A/B Benchmark: Freeform Baseline vs jigspec" width="100%" />
+  </picture>
+</p>
 
-> **Local 12 GB VRAM Open-Weights Proof (Ollama):** On the async `coupons` benchmark (`benchmarks/run_llm_benchmark.py`), **`gemma4:12b`** (`Q4_K_M`, 7.04 GB) passed `Pyright --strict` + all 5 `Hypothesis` invariants on the **first attempt in 41.4 s** (**1.85x faster**, **-57.9% completion tokens** vs. freeform); a **9B Qwen3.5** model (`ornith-1.5:9b-128k`) was rescued from freeform truncation via **2 `Pyright` + 2 `Hypothesis` self-repairs** (-21% output tokens); and **`qwen2.5-coder:14b`** was blocked fail-fast across 5 strict-typing failures ([3-model matrix](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/docs/BENCHMARKS.md#4-local-open-weights-llm-benchmark-12-gb-vram-consumer-gpu-via-ollama)).
+### Local 12 GB VRAM Open-Weights Benchmark (Ollama, 3 Model Families)
+
+Live runs on the async `coupons` benchmark ([`benchmarks/run_llm_benchmark.py`](https://github.com/DiegoRossiMafioletti/jigspec/blob/main/benchmarks/run_llm_benchmark.py)) across three quantized `Q4_K_M` models running locally on a 12 GB GPU:
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/bench-local-12gb-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/bench-local-12gb.svg" />
+    <img src="https://raw.githubusercontent.com/DiegoRossiMafioletti/jigspec/main/docs/assets/bench-local-12gb.svg" alt="Local 12 GB VRAM Ollama Benchmark across gemma4:12b, ornith-1.5:9b-128k, and qwen2.5-coder:14b" width="100%" />
+  </picture>
+</p>
 
 Reproduce every number locally:
 ```bash
