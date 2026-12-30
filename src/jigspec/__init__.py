@@ -1,4 +1,4 @@
 """jigspec — Contract-driven meta-framework for AI-assisted development."""
 
 __all__ = ["__version__"]
-__version__ = "0.7.0"
+__version__ = "0.7.1"
